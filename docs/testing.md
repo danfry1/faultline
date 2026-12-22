@@ -1,6 +1,6 @@
 # Testing
 
-`faultline/test` has three helpers. They work with any test runner, and explain what they got instead when they fail:
+`faultline/test` has four helpers, which work with any test runner. For a function that returns a `Result`:
 
 ```ts
 import { expectErr, expectErrTag, expectOk } from 'faultline/test';
@@ -20,15 +20,24 @@ test('reports any error', () => {
 });
 ```
 
-For code that throws, catch the error and check its tag:
+For code that throws, name the error or the group you expect:
 
 ```ts
-import { isErrorTag } from 'faultline';
+import { expectThrown } from 'faultline/test';
 
 test('throws for a missing user', async () => {
-  const thrown = await db.users.find('missing').catch((e: unknown) => e);
-  expect(isErrorTag(thrown, UserErrors.NotFound)).toBe(true);
+  const error = await expectThrown(() => db.users.find('missing'), UserErrors.NotFound);
+  expect(error.data.userId).toBe('missing');
 });
+```
+
+When something else happens, the test fails with what came instead, and the original error as the cause:
+
+```
+Expected User.NotFound, but got User.InvalidEmail: Invalid email: ada@
+  data: {
+    "email": "ada@"
+  }
 ```
 
 Check the tag and data rather than the message, so rewording a message does not break a test. If a test changes the configuration, call `resetErrorConfig()` afterwards.
