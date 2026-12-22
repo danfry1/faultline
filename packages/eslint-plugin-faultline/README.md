@@ -61,13 +61,15 @@ Flags `throw new Error(...)` (and other raw throws) in favor of typed faultline 
 
 Ensures a `catch` block accounts for every faultline error type the `try` block can produce. It extracts error tags from the error-typed return signatures of functions called inside the `try`, then checks that `narrowError` / `isErrorTag` handling covers them. Surfaces the case where a new error type is added upstream and an existing catch silently fails to handle it.
 
+Also reports `attempt(fn)` and `attemptAsync(fn)` when `fn` declares errors that the `errors` option does not name, because they become `System.Unexpected`.
+
 ### `throw-type-mismatch`
 
 Checks functions that declare their errors, with `throws(errors, fn)` or a `TypedPromise<T, E>` return type. Every `throw`, and every error of an awaited or returned call, must be declared or caught in the function.
 
 ## Suggestions
 
-`uncovered-catch` and `throw-type-mismatch` suggest a fix for most reports, with the imports it needs: declare the error, rethrow it, or keep a catch block for the errors it is meant for. Apply them in the editor, or everywhere with `oxlint --fix-suggestions`. See [the documentation](https://danfry1.github.io/faultline/docs/linting.html#apply-a-suggestion).
+`uncovered-catch` and `throw-type-mismatch` suggest a fix for most reports, with the imports it needs: declare the error, rethrow it, name it in the `errors` of `attempt`, or keep a catch block for the errors it is meant for. Apply them in the editor, or everywhere with `oxlint --fix-suggestions`. See [the documentation](https://danfry1.github.io/faultline/docs/linting.html#apply-a-suggestion).
 
 ## Known limitations
 

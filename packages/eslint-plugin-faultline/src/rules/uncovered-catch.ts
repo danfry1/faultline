@@ -1,11 +1,10 @@
 import type { TSESTree } from '@typescript-eslint/utils';
-import { ts } from '../utils/compiler';
-import { errorTags, factoryTags, thrownTags } from '../utils/type-analysis';
+import { canHaveMembers, errorTags, sourceTags, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
 import { analyzeCatch, rejectionHandlerOf, walkNode } from '../utils/catch-clause';
 import type { Handler } from '../utils/catch-clause';
 import { callbackExit, declaredRejections, promiseList, rejectingParts } from '../utils/rejections';
-import { addToSources, rethrow } from '../utils/suggestions';
+import { addErrorsOption, addToSources, rethrow } from '../utils/suggestions';
 import { createRule } from '../utils/create-rule';
 import { getTypeServices } from '../utils/type-services';
 
@@ -14,13 +13,26 @@ interface Failure { readonly tag: string; readonly functionName: string }
 /** Code that can fail, and the question which errors it throws. */
 interface Source { readonly functionName: string; readonly tags: Question<string[]> }
 
+const isInlineFunction = (node: TSESTree.Node): node is TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression =>
+  node.type === 'ArrowFunctionExpression' || node.type === 'FunctionExpression';
+
+/** An object whose properties can all be seen. */
+const isPlainObject = (node: TSESTree.Node): node is TSESTree.ObjectExpression =>
+  node.type === 'ObjectExpression' && node.properties.every((property) => property.type === 'Property' && !property.computed);
+
+const propertyOf = (node: TSESTree.Node | undefined, name: string): TSESTree.Property | undefined =>
+  node?.type === 'ObjectExpression'
+    ? node.properties.find((property): property is TSESTree.Property =>
+        property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === name)
+    : undefined;
+
 export const uncoveredCatch = createRule({
   name: 'uncovered-catch',
   meta: {
     type: 'problem',
     docs: {
       description:
-        'Ensures narrowError() in catch blocks covers all error types from the try block.',
+        'Ensures that catch blocks, narrowError() and attempt() keep every error that the code in them declares.',
     },
     messages: {
       uncoveredCatch:
@@ -29,6 +41,9 @@ export const uncoveredCatch = createRule({
         'This catch handles errors from {{functionNames}} which can throw [{{tags}}] but does not use narrowError() or isErrorTag() for typed handling.',
       droppedError:
         'This catch does not handle [{{tags}}] from {{functionNames}}. Handle it, rethrow it, or pass the error on.',
+      hiddenError:
+        'This turns [{{tags}}] from {{functionNames}} into System.Unexpected. Name them in the `errors` option to keep them.',
+      keepErrors: 'Keep {{errors}}',
       addToNarrowed: 'Add {{errors}} to narrowError()',
       keepForThese: 'Keep this for {{errors}}, and rethrow anything else',
       rethrowThese: 'Rethrow {{errors}}',
@@ -69,19 +84,93 @@ export const uncoveredCatch = createRule({
               tags: declaredRejections(services, part),
             }]);
 
-    const handlers: { readonly handler: Handler; readonly sources: readonly Source[] }[] = [];
+    /** Everything in a `try` block, or in a function given to `attempt`, that can throw. */
+    function sourcesIn(block: TSESTree.Node): Source[] {
+      const sources: Source[] = [];
+
+      walkNode(context.sourceCode.visitorKeys, block, (astNode) => {
+        // Don't descend into async function literals — throws inside async closures
+        // are wrapped in rejected promises and cannot synchronously escape to the
+        // enclosing catch block (e.g., setTimeout callbacks, .map handlers, etc.).
+        // Synchronous closures (e.g., inline lambdas passed to generic helpers) are
+        // intentionally NOT skipped because their throws can propagate synchronously.
+        if (
+          isInlineFunction(astNode) &&
+          astNode.async &&
+          // `await Promise.all(ids.map(async (id) => …))` brings them back
+          !callbackExit(astNode)?.awaited
+        ) {
+          return false;
+        }
+
+        // A nested try with its own catch deals with its own errors; the rest of it does not
+        if (astNode !== block && astNode.parent?.type === 'TryStatement') {
+          if (astNode.parent.block === astNode && astNode.parent.handler) return false;
+        }
+
+        if (astNode.type === 'ThrowStatement' && astNode.argument) {
+          sources.push({ functionName: 'throw', tags: typeTags(astNode.argument) });
+        } else if (astNode.type === 'AwaitExpression') {
+          sources.push(...promisesIn(astNode.argument));
+        } else if (astNode.type === 'CallExpression') {
+          // `attempt(…)` never throws what the function in it does
+          if (isAttempt(astNode)) return false;
+          // `.catch(…)` in the try block deals with the errors itself
+          if (rejectionHandlerOf(astNode)) return;
+          sources.push({ functionName: nameOf(astNode.callee), tags: thrownBy(astNode) });
+        }
+      });
+      return sources;
+    }
+
+    /** What `attempt` and `attemptAsync` are called here. Other libraries have an `attempt` too. */
+    const attemptNames = new Set(context.sourceCode.ast.body.flatMap((statement) =>
+      statement.type === 'ImportDeclaration' && statement.source.value === 'faultline'
+        ? statement.specifiers.flatMap((specifier) =>
+            specifier.type === 'ImportSpecifier' &&
+            specifier.imported.type === 'Identifier' &&
+            ['attempt', 'attemptAsync'].includes(specifier.imported.name)
+              ? [specifier.local.name]
+              : [])
+        : []));
+    const isAttempt = ({ callee }: TSESTree.CallExpression): boolean =>
+      callee.type === 'Identifier' && attemptNames.has(callee.name);
+
+    function* referenceTags(fn: TSESTree.Node): Question<string[]> {
+      const type = yield* checker.getTypeAtLocation.gen(toTs(fn));
+      return canHaveMembers(type) ? yield* thrownTags(checker, yield* type.getCallSignatures.gen()) : [];
+    }
+
+    /** The errors that the function given to `attempt` can throw. */
+    function attemptedSources(fn: TSESTree.Node): Source[] {
+      if (!isInlineFunction(fn)) return [{ functionName: nameOf(fn), tags: referenceTags(fn) }];
+      // `() => pending` rejects as well
+      return [...sourcesIn(fn.body), ...(fn.body.type === 'BlockStatement' ? [] : promisesIn(fn.body))];
+    }
+
+    /** Code that can fail, and what to do once its errors are known. */
+    const checks: { readonly sources: readonly Source[]; readonly check: (failures: readonly Failure[]) => void }[] = [];
 
     return {
       // load(id).catch(() => null)
       CallExpression(node: TSESTree.CallExpression) {
+        if (isAttempt(node)) {
+          const [fn, options] = node.arguments;
+          // `mapUnknown` is given the errors, and options from elsewhere are not known
+          if (!fn || fn.type === 'SpreadElement' || (options && !isPlainObject(options)) || propertyOf(options, 'mapUnknown')) return;
+          checks.push({ sources: attemptedSources(fn), check: (failures) => checkAttempt(node, failures) });
+          return;
+        }
+
         const fn = rejectionHandlerOf(node);
         // A handler defined elsewhere is given the error, and is not analyzed
-        if (fn?.type !== 'ArrowFunctionExpression' && fn?.type !== 'FunctionExpression') return;
+        if (!fn || !isInlineFunction(fn)) return;
         // In `load().then(use).catch(…)`, report once for the chain
         const { callee } = node;
         if (callee.type === 'MemberExpression' && rejectionHandlerOf(callee.object) === fn) return;
-        handlers.push({
-          handler: { node: fn, param: fn.params[0], body: fn.body },
+        const handler: Handler = { node: fn, param: fn.params[0], body: fn.body };
+        checks.push({
+          check: (failures) => checkHandler(handler, failures),
           sources: [
             { functionName: nameOf(callee), tags: thrownBy(node) },
             // Promise.all(ids.map(load)).catch(…)
@@ -93,65 +182,50 @@ export const uncoveredCatch = createRule({
       TryStatement(node: TSESTree.TryStatement) {
         if (!node.handler) return;
 
-        // Step 1: Collect everything in the try block that can throw
-        const sources: Source[] = [];
-
-        walkNode(context.sourceCode.visitorKeys, node.block, (astNode) => {
-          // Don't descend into async function literals — throws inside async closures
-          // are wrapped in rejected promises and cannot synchronously escape to the
-          // enclosing catch block (e.g., setTimeout callbacks, .map handlers, etc.).
-          // Synchronous closures (e.g., inline lambdas passed to generic helpers) are
-          // intentionally NOT skipped because their throws can propagate synchronously.
-          if (
-            (astNode.type === 'FunctionExpression' || astNode.type === 'ArrowFunctionExpression') &&
-            astNode.async &&
-            // `await Promise.all(ids.map(async (id) => …))` brings them back
-            !callbackExit(astNode)?.awaited
-          ) {
-            return false;
-          }
-
-          // A nested try with its own catch deals with its own errors; the rest of it does not
-          if (astNode !== node.block && astNode.parent?.type === 'TryStatement') {
-            if (astNode.parent.block === astNode && astNode.parent.handler) return false;
-          }
-
-          if (astNode.type === 'ThrowStatement' && astNode.argument) {
-            sources.push({ functionName: 'throw', tags: typeTags(astNode.argument) });
-          } else if (astNode.type === 'AwaitExpression') {
-            sources.push(...promisesIn(astNode.argument));
-          } else if (astNode.type === 'CallExpression') {
-            // `.catch(…)` in the try block deals with the errors itself
-            if (rejectionHandlerOf(astNode)) return;
-            sources.push({ functionName: nameOf(astNode.callee), tags: thrownBy(astNode) });
-          }
-        });
-
-        handlers.push({
-          handler: { node: node.handler, param: node.handler.param, body: node.handler.body },
-          sources,
-        });
+        const handler: Handler = { node: node.handler, param: node.handler.param, body: node.handler.body };
+        checks.push({ sources: sourcesIn(node.block), check: (failures) => checkHandler(handler, failures) });
       },
 
       'Program:exit'() {
-        const answers = ask(handlers.flatMap(({ sources }) => sources.map(({ tags }) => tags)));
+        const answers = ask(checks.flatMap(({ sources }) => sources.map(({ tags }) => tags)));
         let next = 0;
-        for (const { handler, sources } of handlers) {
+        for (const { sources, check } of checks) {
           const failures = new Map<string, Failure>();
           for (const { functionName } of sources) {
             for (const tag of answers[next++] ?? []) {
               if (!failures.has(tag)) failures.set(tag, { tag, functionName });
             }
           }
-          checkHandler(handler, [...failures.values()]);
+          if (failures.size > 0) check([...failures.values()]);
         }
       },
     };
 
-    function checkHandler(handler: Handler, tryErrorTags: readonly Failure[]): void {
-      if (tryErrorTags.length === 0) return;
+    function checkAttempt(call: TSESTree.CallExpression, failures: readonly Failure[]): void {
+      const option = propertyOf(call.arguments[1], 'errors');
+      const errors = option?.value;
+      const kept = errors ? ask([sourceTags(checker, toTs(errors))]).flat() : [];
+      // An unexpected error stays one
+      const hidden = failures.filter(({ tag }) => !kept.includes(tag) && tag !== 'System.Unexpected');
+      if (hidden.length === 0) return;
 
-      // Step 2: Check the catch block for narrowError() and other typed handling calls
+      const tags = hidden.map(({ tag }) => tag);
+      context.report({
+        node: call,
+        messageId: 'hiddenError',
+        data: {
+          tags: tags.join(', '),
+          functionNames: [...new Set(hidden.map(({ functionName }) => (functionName === 'throw' ? 'a throw in it' : functionName)))].join(', '),
+        },
+        // `{ errors }` would need another name
+        suggest: option?.shorthand ? [] : errors
+          ? addToSources(context.sourceCode, services, errors, tags, 'keepErrors')
+          : addErrorsOption(context.sourceCode, services, call, tags, 'keepErrors'),
+      });
+    }
+
+    function checkHandler(handler: Handler, tryErrorTags: readonly Failure[]): void {
+      // Check the catch block for narrowError() and other typed handling calls
       const catchBody = handler.body;
 
       const typedHandlingNames = new Set([
@@ -180,30 +254,9 @@ export const uncoveredCatch = createRule({
       });
 
       if (narrowErrorCalls.length > 0) {
-        // Step 3: Resolve covered tags from narrowError sources
-        const coveredTags = new Set<string>();
+        const sources = narrowErrorCalls.flatMap(({ arguments: [, given] }) => (given ? [sourceTags(checker, toTs(given))] : []));
+        const coveredTags = new Set(ask(sources).flat());
 
-        for (const call of narrowErrorCalls) {
-          const sourcesArg = call.arguments[1];
-          if (!sourcesArg) continue;
-          const tsSourcesNode = toTs(sourcesArg);
-
-          // Resolve covered tags from each element in the sources array/value
-          if (ts.isArrayLiteralExpression(tsSourcesNode)) {
-            for (const element of tsSourcesNode.elements) {
-              const elemType = checker.getTypeAtLocation(element);
-              const tags = ask([factoryTags(checker, elemType)]).flat();
-              for (const tag of tags) coveredTags.add(tag);
-            }
-          } else {
-            // Single source: narrowError(e, UserErrors)
-            const sourcesType = checker.getTypeAtLocation(tsSourcesNode);
-            const tags = ask([factoryTags(checker, sourcesType)]).flat();
-            for (const tag of tags) coveredTags.add(tag);
-          }
-        }
-
-        // Step 4: Find missing tags
         const missingTags = tryErrorTags.filter((t) => !coveredTags.has(t.tag));
 
         if (missingTags.length > 0) {

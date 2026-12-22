@@ -29,6 +29,10 @@ With `isErrorTag`, the rule reports errors that the catch block neither tests fo
 
 A catch block that tests for nothing may give the error to a function, such as `errorResponse(e)`. The rule trusts that function to handle it. It does not trust `console`, methods and functions named `log`, `debug`, `info`, `warn`, `error` or `trace`, `String(e)` and `JSON.stringify(e)`.
 
+### Options of `attempt` that are kept elsewhere
+
+`attemptAsync(fn, options)` and `{ ...options }` are not reported, because the options may name the errors or have a `mapUnknown`. A mapper is trusted with every error. Only `attempt` and `attemptAsync` imported from `faultline` are checked.
+
 ### Getter access is not a CallExpression
 
 ```ts

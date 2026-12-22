@@ -74,6 +74,34 @@ export function addToSources<Id extends string>(
   }];
 }
 
+/** Adds the option `errors` to a call of `attempt` or `attemptAsync` that has none. */
+export function addErrorsOption<Id extends string>(
+  sourceCode: SourceCode,
+  services: TypeServices,
+  { arguments: [fn, options] }: TSESTree.CallExpression,
+  tags: readonly string[],
+  messageId: Id,
+): Suggestion<Id>[] {
+  const { expressions, imports, unnamed } = nameErrors(sourceCode.ast, services, tags);
+  if (!fn || unnamed.length > 0) return [];
+
+  const added = expressions.join(', ');
+  const property = `errors: ${expressions.length === 1 ? added : `[${added}]`}`;
+  const first = options?.type === 'ObjectExpression' ? options.properties[0] : undefined;
+  return [{
+    messageId,
+    data: { errors: added },
+    fix: (fixer) => [
+      ...addImports(sourceCode, imports)(fixer),
+      first
+        ? fixer.insertTextBefore(first, `${property}, `)
+        : options
+          ? fixer.replaceText(options, `{ ${property} }`)
+          : fixer.insertTextAfter(fn, `, { ${property} }`),
+    ],
+  }];
+}
+
 const indentAt = ({ lines }: SourceCode, node: TSESTree.Node): string =>
   /^\s*/.exec(lines[node.loc.start.line - 1] ?? '')?.[0] ?? '';
 

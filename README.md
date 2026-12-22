@@ -687,7 +687,7 @@ Stacks are captured in every environment. Creating an error costs a few microsec
 |---|---|
 | `faultline/no-unused-result` | Disallow ignoring a returned `Result`, which loses its error (on in every preset) |
 | `faultline/no-raw-throw` | Enforce typed error factories over `throw new Error()` |
-| `faultline/uncovered-catch` | Ensure catch blocks handle all throwable error types |
+| `faultline/uncovered-catch` | Ensure catch blocks and `attempt` keep all throwable error types |
 | `faultline/throw-type-mismatch` | Detect drift between the errors a function throws and the ones it lists in `throws` |
 
 **Known limitations:** see [`eslint-plugin-faultline/LIMITATIONS.md`](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) for patterns the rules can't currently detect.

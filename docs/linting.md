@@ -48,6 +48,15 @@ The same goes for `loadAccount(id).catch(() => null)`.
 
 End the block with `throw e` to pass on what you do not handle, keep the error as the cause of another one, or give it to a function that handles it, such as `return errorResponse(e)`. Logging it does not count. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
 
+`attempt` and `attemptAsync` are checked as well, because they turn every error that `errors` does not name into `System.Unexpected`:
+
+```ts
+const account = await attemptAsync(() => loadUser(id)); // reported if loadUser declares errors
+const kept = await attemptAsync(() => loadUser(id), { errors: UserErrors });
+```
+
+An error given to `mapUnknown` counts as handled.
+
 ### throw-type-mismatch
 
 Reports a function that throws an error missing from its `throws` list, itself or through a function it calls.
@@ -62,6 +71,7 @@ Editors offer these for a report, and `oxlint --fix-suggestions` applies the fir
 | A catch block ignores every error | Keep the block for the errors it can get, and rethrow anything else. Or rethrow those errors |
 | A catch block handles some errors and drops others | Rethrow the others |
 | `narrowError` is not given every error | Add the missing ones |
+| `attempt` hides errors | Name them in `errors` |
 
 The first one for a catch block also stops it from hiding bugs:
 
