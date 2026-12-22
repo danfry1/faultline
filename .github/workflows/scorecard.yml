@@ -14,4 +14,4 @@ jobs:
     permissions:
       security-events: write
       id-token: write
-    uses: danfry1/standards/.github/workflows/scorecard.yml@v1
+    uses: danfry1/standards/.github/workflows/scorecard.yml@817a7613eccc5d48a76075e23371424d5e84b41b # v1
