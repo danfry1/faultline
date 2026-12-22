@@ -734,14 +734,6 @@ It follows every error from the line that creates it, through the functions that
 
 The command comes with the `faultline` package. It and the lint rules need TypeScript 7.1 or later in the project; the library works with TypeScript 5 and later.
 
-### VS Code Extension (experimental)
-
-> Not yet published to the Marketplace — build from `packages/faultline-vscode`.
-
-- Diagnostics for missing error coverage
-- Hover info showing throwable errors
-- Quick fixes for common issues
-
 ## API Reference
 
 ### Error Definition
@@ -839,7 +831,6 @@ This is a Bun monorepo:
 |---|---|---|
 | [`packages/faultline`](https://github.com/danfry1/faultline/tree/main/packages/faultline) | [`faultline`](https://www.npmjs.com/package/faultline) (library + CLI) | stable (CLI beta) |
 | [`packages/eslint-plugin-faultline`](https://github.com/danfry1/faultline/tree/main/packages/eslint-plugin-faultline) | [`eslint-plugin-faultline`](https://www.npmjs.com/package/eslint-plugin-faultline) | stable |
-| [`packages/faultline-vscode`](https://github.com/danfry1/faultline/tree/main/packages/faultline-vscode) | — | experimental |
 
 ```bash
 bun install          # install workspace deps
