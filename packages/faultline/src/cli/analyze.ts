@@ -3,6 +3,7 @@ import type * as TS from '@typescript/native/ast';
 import type { Checker, Type } from '@typescript/native/sync';
 import { covers, nodeId, objectsIn, type OperationDocs, pathShape, readDocs, readPathItem } from './api-docs';
 import { ts } from './compiler';
+import { exportsOf, HTTP_EXPORTS, isUseServer, nextProjects, readNextFile } from './next';
 import { openProject } from './project';
 import { type AppCall, type Framework, joinPaths, readAppCall } from './routes';
 import { isFunctionLiteral, isText, nameOf, nameText, property, unwrap } from './syntax';
@@ -68,6 +69,8 @@ export interface Problem extends Location {
     | 'unused-error'
     | 'sent-without-status'
     | 'undocumented-error'
+    | 'unanswered-error'
+    | 'result-from-action'
     | 'boundary-missing-case'
     | 'boundary-unknown-source'
     | 'boundary-unknown-target';
@@ -169,6 +172,16 @@ const rejectionTags = (checker: Checker, returnType: Type): string[] =>
 const returnsPromise = (returnType: Type): boolean =>
   membersOf(returnType).some((member) => ['Promise', 'TypedPromise'].includes(member.getSymbol()?.name ?? ''));
 
+/** Whether it returns a Result, or a promise of one. */
+const returnsResult = (checker: Checker, returnType: Type): boolean =>
+  membersOf(returnType).some((member) => {
+    const name = member.getSymbol()?.name;
+    if (name === 'ResultOk' || name === 'ResultErr') return true;
+    if (name !== 'Promise' || !member.isTypeReference()) return false;
+    const [value] = checker.getTypeArguments(member);
+    return value !== undefined && returnsResult(checker, value);
+  });
+
 // Syntax
 
 /** Whether it is a function, or a call that is given one to wrap, such as `throws(Errors, async () => …)`. */
@@ -242,6 +255,16 @@ function handlerRethrows(handler: TS.Expression | undefined): boolean {
   return rethrows(parameter && nameOf(parameter), node.body);
 }
 
+/** Whether this is the function that `around` stands for, or what that is wrapped in: `a(b(async () => …))`. */
+function isOwn(node: TS.Node, around: string, idOf: (node: TS.Node) => string): boolean {
+  for (let current: TS.Node | undefined = node; current; current = current.parent) {
+    if (idOf(current) === around) return true;
+    const { parent } = current;
+    if (!parent || !(idOf(parent) === around || ts.isCallExpression(parent) || ts.isParenthesizedExpression(parent) || ts.isAsExpression(parent) || ts.isSatisfiesExpression(parent))) return false;
+  }
+  return false;
+}
+
 /**
  * Whether a failure of this node goes on to the caller of the function `around` it.
  * A promise has to be awaited or returned for that, but a `throw` does not.
@@ -261,8 +284,13 @@ function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string,
       const { variableDeclaration, block } = parent.catchClause;
       if (!rethrows(variableDeclaration?.name, block)) return false;
     }
-    // The function around it turns it into a promise again
-    if (ts.isFunctionLike(parent)) thrown = false;
+    if (ts.isFunctionLike(parent)) {
+      if (!used) return false;
+      // Another function, as in `ids.map(async (id) => …)`, makes a promise of it that has to be used in turn
+      const isAsync = parent.getModifiers()?.some(({ kind }) => kind === ts.SyntaxKind.AsyncKeyword) ?? false;
+      if (!isOwn(parent, around, idOf) && (isAsync || !thrown)) used = false;
+      thrown = false;
+    }
     if (ts.isCallExpression(parent) && !thrown) {
       const name = calleeName(parent);
       // `load().catch(…)` or `load().then(use, handle)`, or given to a function that may handle it
@@ -271,12 +299,15 @@ function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string,
         if (handler && ts.isIdentifier(handler) && handler.text === 'next') return true;
         if ((name === 'catch' || handler) && !handlerRethrows(handler)) return false;
       }
-      const isWrapper = isRoute && idOf(parent.parent) === around;
+      const isWrapper = isRoute && isOwn(parent, around, idOf);
       if (parent.expression !== node && !isWrapper && !PASSES_ON.has(name ?? '')) return false;
     }
   }
   return used;
 }
+
+const isElement = (node: TS.Node): node is TS.JsxOpeningElement | TS.JsxSelfClosingElement =>
+  ts.isJsxOpeningElement(node) || ts.isJsxSelfClosingElement(node);
 
 const isReference = (node: TS.Node): node is TS.Identifier | TS.PropertyAccessExpression =>
   ts.isIdentifier(node) || ts.isPropertyAccessExpression(node);
@@ -363,6 +394,7 @@ export function analyzeProject(directory: string): Overview {
     receives: Set<string>;
     /** Whether it returns a promise. If not, its errors are thrown by the call itself. */
     isAsync: boolean;
+    isResult: boolean;
     /** Tags of the errors it throws, rather than returns: the declared ones, and any others that leave it. */
     rejects: Set<string>;
     /** The callees whose thrown errors leave this function. */
@@ -385,6 +417,13 @@ export function analyzeProject(directory: string): Overview {
   /** The operations in the `paths` of a document. */
   const pathItems: { method: string; path: string; id: string }[] = [];
   /** Every route by its method and path, with its functions and the docs that it is given. */
+  /** The functions that a route is wrapped in, from the inside out, as in `GET = withErrors(async () => …)`. */
+  const wrappers = new Map<string, readonly string[]>();
+  /** Functions of Next.js that nothing around them answers for, and what a client gets when they throw. */
+  const unanswered = new Map<string, 'route handler' | 'action'>();
+  /** Components, which throw to the nearest error page. */
+  const components = new Set<string>();
+  const nextProject = nextProjects();
   const endpoints: { method: string; path: string; ids: readonly string[]; docs: readonly string[] }[] = [];
   /** Error handlers, and the app each is for. */
   const handlers: { framework: Framework; app: string | undefined; id: string }[] = [];
@@ -461,6 +500,7 @@ export function analyzeProject(directory: string): Overview {
       ...(isInline ? { isInline } : {}),
       receives: new Set(),
       callees: new Set(),
+      isResult: signatures.some((s) => returnsResult(checker, s.getReturnType())),
       isAsync: signatures.some((s) => returnsPromise(s.getReturnType())),
       rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
       unguarded: new Set(),
@@ -471,6 +511,7 @@ export function analyzeProject(directory: string): Overview {
   }
 
   addRoutes();
+  addNextFiles();
 
   // Names are how functions refer to each other, so tell those with the same one apart
   const byName = new Map<string, Mutable<FunctionEntry>[]>();
@@ -512,6 +553,8 @@ export function analyzeProject(directory: string): Overview {
         });
         return false;
       }
+    } else if (isElement(node)) {
+      addElement(node, checker);
     } else if (ts.isThrowStatement(node)) {
       const thrown = node.expression && unwrap(node.expression);
       if (thrown && ts.isNewExpression(thrown) && !provesUnreachable(node)) {
@@ -625,6 +668,7 @@ export function analyzeProject(directory: string): Overview {
         if (does === 'handle errors') handlers.push({ framework, app, id });
         else routes.set(id, [...(routes.get(id) ?? []), { framework, app }]);
       }
+      if (does !== 'handle errors') for (const argument of given) addWrappers(argument, checker);
     }
 
     /** The handlers of the app itself, or of the nearest one around it. */
@@ -642,6 +686,115 @@ export function analyzeProject(directory: string): Overview {
         for (const handler of handlersOf(framework, app)) if (handler !== route) functions.get(handler)?.receives.add(route);
       }
     }
+  }
+
+  /** Records what the functions in this expression are wrapped in. */
+  function addWrappers(expression: TS.Expression, checker: Checker): void {
+    const chain: string[] = [];
+    const visit = (value: TS.Expression): void => {
+      const node = unwrap(value);
+      if (!ts.isCallExpression(node)) return;
+      for (const argument of node.arguments) visit(argument);
+      const id = resolveFunction(node.expression, checker);
+      if (id) chain.push(id);
+    };
+    visit(expression);
+    for (const { id } of functionsIn(expression, checker)) {
+      const declaration = declarations.get(id);
+      const value = declaration && ts.isVariableDeclaration(declaration) ? declaration.initializer : undefined;
+      if (value && value !== expression) visit(value);
+      if (chain.length > 0) wrappers.set(id, chain);
+    }
+  }
+
+  /** The function that a file exports, which is called `name` from now on. */
+  function exportedFunction(node: TS.Node, name: string, checker: Checker): string | undefined {
+    const rename = (id: string): string => {
+      const found = functions.get(id);
+      if (found) found.entry.name = name;
+      return id;
+    };
+    if (functions.has(idOf(node)) && declaresFunction(node)) {
+      const value = ts.isVariableDeclaration(node) ? node.initializer : undefined;
+      if (value) addWrappersOf(idOf(node), value, checker);
+      return rename(idOf(node));
+    }
+    const expression = ts.isVariableDeclaration(node) ? node.initializer : (node as TS.Expression);
+    if (!expression) return undefined;
+    const [found] = functionsIn(expression, checker);
+    if (!found) return undefined;
+    if (found.node && !functions.has(found.id)) addFunction(found.node, name, checker, true);
+    addWrappers(expression, checker);
+    return rename(found.id);
+  }
+
+  /** As `addWrappers`, for a function that is known by the variable it is in. */
+  function addWrappersOf(id: string, value: TS.Expression, checker: Checker): void {
+    addWrappers(value, checker);
+    const [inner] = functionsIn(value, checker);
+    const chain = inner && wrappers.get(inner.id);
+    if (chain) wrappers.set(id, chain);
+    else {
+      const node = unwrap(value);
+      const outer = ts.isCallExpression(node) ? resolveFunction(node.expression, checker) : undefined;
+      if (outer) wrappers.set(id, [outer]);
+    }
+  }
+
+  /** Finds the routes, pages and actions of Next.js, which it calls by the names of files and exports. */
+  function addNextFiles(): void {
+    const errorPages = new Map<string, string>();
+    const pages: { id: string; does: 'page' | 'layout'; project: string; folders: readonly string[] }[] = [];
+    for (const { file, checker } of files) {
+      const project = nextProject(file.fileName);
+      if (!project) continue;
+      const exported = exportsOf(file);
+      if (isUseServer(file.statements)) {
+        for (const { name, node } of exported) {
+          const id = exportedFunction(node, `${name} action`, checker);
+          if (id) addAction(id);
+        }
+      }
+      const found = readNextFile(file.fileName, project);
+      for (const { name, node } of found ? exported : []) {
+        if (!found) continue;
+        if (found.does === 'route handler' ? !HTTP_EXPORTS.has(name) : name !== 'default') continue;
+        const isApi = found.does === 'route handler' || found.does === 'api route';
+        const method = found.does === 'route handler' ? name : 'ALL';
+        const id = exportedFunction(node, isApi ? `${method} ${found.path}` : `${found.does} ${found.path}`, checker);
+        if (!id) continue;
+        if (isApi) {
+          unanswered.set(id, 'route handler');
+          routes.set(id, []);
+          endpoints.push({ method, path: found.path, ids: [id], docs: [] });
+        } else if (found.does === 'page' || found.does === 'layout') {
+          routes.set(id, []);
+          pages.push({ id, does: found.does, project, folders: found.folders });
+        } else {
+          errorPages.set(`${project}:${found.does === 'error page' ? found.folders[0] : '*'}`, id);
+        }
+      }
+    }
+    // An action can be written in a component too
+    for (const [id, node] of declarations) {
+      const body = nextProject(node.getSourceFile().fileName) ? functionNode(node) : undefined;
+      const block = body && 'body' in body ? (body.body as TS.Node | undefined) : undefined;
+      const entry = functions.get(id)?.entry;
+      if (!entry || unanswered.has(id) || !block || !ts.isBlock(block) || !isUseServer(block.statements)) continue;
+      entry.name += ' action';
+      addAction(id);
+    }
+    for (const { id, does, project, folders } of pages) {
+      // The error page of a folder is inside its layout
+      const around = [...(does === 'layout' ? folders.slice(1) : folders), '*'];
+      const handler = around.flatMap((folder) => errorPages.get(`${project}:${folder}`) ?? [])[0];
+      if (handler) functions.get(handler)?.receives.add(id);
+    }
+  }
+
+  function addAction(id: string): void {
+    unanswered.set(id, 'action');
+    routes.set(id, []);
   }
 
   /** The `app` in `app.register(async (app) => …)`, which stands for a router in Fastify. */
@@ -683,6 +836,21 @@ export function analyzeProject(directory: string): Overview {
     if (!id || !around || !caller) return;
     caller.callees.add(id);
     if (escapes(call, around, idOf, routes.has(around), target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
+  }
+
+  /** `<Card />` throws what `Card` does, to the nearest error page. A `try` around it does not see that. */
+  function addElement(node: TS.JsxOpeningElement | TS.JsxSelfClosingElement, checker: Checker): void {
+    if (!isReference(node.tagName) || !nextProject(node.getSourceFile().fileName)) return;
+    const id = resolveFunction(node.tagName, checker);
+    const caller = functions.get(functionAround(node) ?? '');
+    if (!id || !caller || caller === functions.get(id)) return;
+    components.add(id);
+    caller.callees.add(id);
+    for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
+      if (ts.isFunctionLike(current)) break;
+      if (ts.isJsxElement(current) && /Boundary$/.test(current.openingElement.tagName.getText())) return;
+    }
+    caller.unguarded.add(id);
   }
 
   function visitCreations(node: TS.Node, checker: Checker): void {
@@ -802,6 +970,14 @@ export function analyzeProject(directory: string): Overview {
       if (name) handledTags.set(name, (handledTags.get(name) ?? new Set()).add(error.tag));
     }
   }
+  // A wrapper that answers gets the errors before any error handler does
+  for (const [id, chain] of wrappers) {
+    const wrapper = routes.has(id) ? chain.find((outer) => outer !== id && sends(outer)) : undefined;
+    if (!wrapper) continue;
+    for (const { receives } of functions.values()) receives.delete(id);
+    functions.get(wrapper)?.receives.add(id);
+  }
+
   /** Tags of the errors that leave a function as a thrown one, without it declaring them. */
   const leaks = new Map([...functions.keys()].map((id) => [id, new Set<string>()]));
   // A function throws what the ones it calls throw, so go on until nothing is added
@@ -828,7 +1004,8 @@ export function analyzeProject(directory: string): Overview {
 
   // Nothing can declare what a route throws. The framework gives it to the error handler, if there is one
   const answered = new Set([...functions.values()].flatMap(({ receives }) => [...receives]));
-  for (const id of answered) {
+  // A component has no type to declare it in either
+  for (const id of [...answered, ...[...components].filter((component) => !routes.has(component))]) {
     const route = functions.get(id);
     if (route) route.entry.errors = unique([...route.entry.errors, ...(leaks.get(id) ?? [])]).sort();
   }
@@ -872,6 +1049,33 @@ export function analyzeProject(directory: string): Overview {
   }
 
   reportUndocumented();
+  reportUnanswered();
+
+  /** Next.js answers for a route handler or an action that throws, without what the error says. */
+  function reportUnanswered(): void {
+    for (const [id, kind] of unanswered) {
+      const { entry, isResult } = functions.get(id) ?? {};
+      if (!entry) continue;
+      const at = { file: entry.file, line: entry.line };
+      if (kind === 'action' && isResult) {
+        problems.push({
+          severity: 'error', code: 'result-from-action', ...at,
+          message: `The ${entry.name} returns a Result, which cannot be sent to the browser: a success arrives as an empty list. Return its value, or toProblemDetails(error).`,
+        });
+      }
+      for (const tag of answered.has(id) ? [] : leaks.get(id) ?? []) {
+        const error = errors.get(tag);
+        // Clients are not told about the others in any case
+        if (!error?.visible) continue;
+        problems.push({
+          severity: 'warning', code: 'unanswered-error', ...at,
+          message: kind === 'action'
+            ? `${tag} is thrown by the ${entry.name}, and Next.js hides what it says. Return toProblemDetails(error) instead.`
+            : `${tag} is thrown by ${entry.name}, which answers with a bare 500 instead of ${error.status}. Return toErrorResponse(error) instead.`,
+        });
+      }
+    }
+  }
 
   /** Compares what a route can send with its API docs, if `errorResponses` makes them. */
   function reportUndocumented(): void {

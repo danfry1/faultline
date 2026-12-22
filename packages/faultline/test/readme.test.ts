@@ -62,6 +62,7 @@ declare function validateAge(age: string): Result<number, Infer<typeof UserError
 declare function legacyFindUser(id: string): {
   match<A, B>(onOk: (user: User) => A, onErr: (error: { type: 'NotFound'; userId: string }) => B): A | B;
 };
+declare function unstable_rethrow(thrown: unknown): void;
 declare function isUniqueViolation(thrown: unknown): boolean;
 declare function createProfile(userId: string): Promise<User>;
 declare function respondWith(error: AppError): void;

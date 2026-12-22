@@ -169,6 +169,37 @@ describe('faultline', () => {
     expect(faultline('check', fixture('docs-app')).exitCode).toBe(0);
   });
 
+  test('knows the routes, pages and actions of Next.js', () => {
+    const { errors, functions, problems } = overview(fixture('next-app'));
+    const callers = (name: string) => functions.find((fn) => fn.name === name)?.calls;
+
+    // `withLog` does not answer, so what is around it does
+    expect(callers('withErrors')).toEqual(['GET /api/wrapped', 'POST /api/wrapped', 'PUT /api/wrapped']);
+    // A layout is outside the error page of its own folder
+    expect(callers('error page /orders')).toEqual(['page /orders/:path*']);
+    expect(callers('global error page /')).toEqual(expect.arrayContaining(['layout /', 'layout /orders']));
+    expect(callers('page /orders/:path*')).toEqual(['Card']);
+    expect(errors.find(({ tag }) => tag === 'User.Missing')).toMatchObject({
+      sentBy: expect.arrayContaining(['withErrors', 'described action', 'PUT /api/users/:id']),
+      // Not a route, as its folder is private
+      undeclaredBy: ['getUser', 'GET'],
+    });
+    // `onClick` does not make the page throw
+    expect(functions.find(({ name }) => name === 'page /orders-form')?.errors).toEqual([]);
+
+    expect(problems.map(({ file, code, message }) => `${file} ${code} ${message.slice(0, message.indexOf(','))}`).sort()).toEqual([
+      'app/(shop)/orders/[...path]/page.tsx unanswered-error User.Missing is thrown by the save action',
+      'app/actions.ts result-from-action The returning action returns a Result',
+      'app/actions.ts unanswered-error User.Missing is thrown by the throwing action',
+      'app/api/users/[id]/route.ts unanswered-error User.Missing is thrown by DELETE /api/users/:id',
+      'app/api/users/[id]/route.ts unanswered-error User.Missing is thrown by GET /api/users/:id',
+      'app/api/wrapped/route.ts unanswered-error User.Missing is thrown by PATCH /api/wrapped',
+      'lib/docs.ts undocumented-error User.Missing can be sent by PUT /api/users/:id',
+      'pages/api/teams/index.ts unanswered-error User.Missing is thrown by ALL /api/teams',
+    ]);
+    expect(faultline('check', fixture('next-app')).exitCode).toBe(1);
+  });
+
   test('says where to start in a project without errors', () => {
     const empty = join(dist, 'empty');
     mkdirSync(empty, { recursive: true });
