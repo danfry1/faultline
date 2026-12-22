@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   all, configureErrors, defineBoundary, defineErrors, deserializeError, err,
-  fromUnknown, getFactoryMeta, isAppError, ok, resetErrorConfig, serializeError,
+  fromUnknown, isAppError, ok, resetErrorConfig, serializeError,
   type AppError, type Result,
 } from '../src/index';
 
@@ -187,10 +187,10 @@ describe('error creation', () => {
     expect(error.message).toBe('Bad data');
   });
 
-  test('derived errors keep their factory metadata', () => {
-    const expected = { tag: 'T.Any', code: 'T_ANY', status: 400 };
-    expect(getFactoryMeta(Errors.Any({}))).toEqual(expected);
-    expect(getFactoryMeta(Errors.Any({}).withContext({ operation: 'o' }))).toEqual(expected);
+  test('derived errors keep what their definition says', () => {
+    const expected = { _tag: 'T.Any', code: 'T_ANY', status: 400 };
+    expect(Errors.Any({})).toMatchObject(expected);
+    expect(Errors.Any({}).withContext({ operation: 'o' })).toMatchObject(expected);
   });
 
   test('runtime codes match the literal types', () => {

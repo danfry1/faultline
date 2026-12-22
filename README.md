@@ -752,6 +752,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `Infer<T>` | Extract the error type from a factory or group |
 | `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
 | `ErrorOutput` | Symbol key for error type extraction |
+| `SystemErrors` | The errors that faultline creates itself, such as `System.Unexpected` |
 
 ### Result
 
@@ -793,6 +794,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `throws(errors, fn)` | Declare which errors an async function throws |
+| `TypedPromise<T, E>` | The same as a type, for interfaces and declarations |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |
 | `isAppError(e)` | Type guard for `AppError` |
 | `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |

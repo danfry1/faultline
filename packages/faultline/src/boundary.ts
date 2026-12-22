@@ -4,13 +4,8 @@ import { type Result, ok, err } from './result';
 import { SystemErrors } from './system-errors';
 import { fromUnknown } from './from-unknown';
 import { safeString } from './redaction';
-import {
-  BOUNDARY_META,
-  isNativeError,
-  getGroupMeta,
-  getFactoryMeta,
-} from './error';
-import type { AppError, BoundaryRuntimeMeta, ContextFrame } from './error';
+import { isNativeError } from './error';
+import type { AppError, ContextFrame } from './error';
 
 type OutputCarrier<E extends AppError = AppError> = { readonly [ErrorOutput]: E };
 
@@ -28,15 +23,6 @@ type NoUnknownTags<Map, From extends AppError> = {
 // oxlint-ignore-next-line typescript/no-explicit-any -- `any` required for BoundaryMap constraint in conditional type
 type BoundaryOutput<Map extends BoundaryMap<any>> = ReturnType<Map[keyof Map]>;
 
-/** Typed boundary metadata — extends BoundaryRuntimeMeta with specific tag unions */
-export interface BoundaryDefinition<
-  From extends AppError,
-  To extends AppError,
-> extends BoundaryRuntimeMeta {
-  readonly fromTags: readonly From['_tag'][];
-  readonly toTags: readonly To['_tag'][];
-}
-
 /** The error a boundary produces (and `.try()` returns as `Err`) for an unmapped tag. */
 export type BoundaryViolationError = ReturnType<typeof SystemErrors.BoundaryViolation>;
 
@@ -45,23 +31,6 @@ export interface Boundary<From extends AppError, To extends AppError> {
   (error: From): To;
   /** Non-throwing variant: `Err(System.BoundaryViolation)` for an unmapped tag or a handler that throws. */
   try(error: From): Result<To, BoundaryViolationError>;
-  readonly definition: BoundaryDefinition<From, To>;
-}
-
-function extractTags(source: unknown): readonly string[] {
-  const groupMeta = getGroupMeta(source);
-
-  if (groupMeta) {
-    return groupMeta.tags;
-  }
-
-  const factoryMeta = getFactoryMeta(source);
-
-  if (factoryMeta) {
-    return [factoryMeta.tag];
-  }
-
-  return [];
 }
 
 function boundaryFrame(name: string, fromTag: string, toTag: string): ContextFrame {
@@ -73,15 +42,6 @@ function boundaryFrame(name: string, fromTag: string, toTag: string): ContextFra
       toTag,
     },
   };
-}
-
-function attachBoundaryMeta(target: Function, meta: BoundaryRuntimeMeta): void {
-  Object.defineProperty(target, BOUNDARY_META, {
-    value: meta,
-    enumerable: false,
-    configurable: false,
-    writable: false,
-  });
 }
 
 /**
@@ -203,21 +163,6 @@ export function defineBoundary(
     configurable: false,
     writable: false,
   });
-
-  const meta: BoundaryRuntimeMeta = {
-    name: config.name,
-    fromTags: extractTags(config.from),
-    toTags: config.to ? extractTags(config.to) : [],
-  };
-
-  Object.defineProperty(boundary, 'definition', {
-    value: meta,
-    enumerable: true,
-    configurable: false,
-    writable: false,
-  });
-
-  attachBoundaryMeta(boundary, meta);
 
   // Overload implementation: returning concrete closure from union overload implementation
   return boundary as Boundary<AppError, AppError>;

@@ -1,11 +1,9 @@
 import { describe, expect, test } from 'bun:test';
 
 import {
-  SERIALIZED_ERROR_FORMAT_VERSION,
   SystemErrors,
   all,
   attempt,
-  combinedError,
   deserializeError,
   deserializeResult,
   configureErrors,
@@ -14,7 +12,6 @@ import {
   defineErrors,
   err,
   fromUnknown,
-  getFactoryMeta,
   isAppError,
   isErr,
   isOk,
@@ -253,7 +250,7 @@ describe('boundaries and serialization', () => {
 
     expect(serialized).toMatchObject({
       _format: 'faultline',
-      _version: SERIALIZED_ERROR_FORMAT_VERSION,
+      _version: 1,
       _tag: 'System.Unexpected',
       data: {
         name: 'Unsafe',
@@ -404,24 +401,12 @@ describe('Result toJSON', () => {
   });
 });
 
-describe('combinedError', () => {
-  test('combined error has factory metadata', () => {
-    const errors = [{ index: 0, error: UserErrors.NotFound({ userId: '1' }) }];
-    const combined = combinedError(errors);
-    const meta = getFactoryMeta(combined);
-    expect(meta).toEqual({ tag: 'System.Combined', code: 'SYSTEM_COMBINED' });
-  });
-
-  test('combined error message uses correct grammar', () => {
-    const one = combinedError([{ index: 0, error: UserErrors.NotFound({ userId: '1' }) }]);
-    expect(one.message).toContain('1 failure');
-    expect(one.message).not.toContain('failures');
-
-    const two = combinedError([
-      { index: 0, error: UserErrors.NotFound({ userId: '1' }) },
-      { index: 1, error: UserErrors.NotFound({ userId: '2' }) },
-    ]);
-    expect(two.message).toContain('2 failures');
+describe('System.Combined', () => {
+  test('its message counts the failures', () => {
+    const failed = err(UserErrors.NotFound({ userId: '1' }));
+    const messageOf = (results: (typeof failed)[]) => all(results).match({ ok: () => '', _: (error) => error.message });
+    expect(messageOf([failed])).toBe('Combined error with 1 failure');
+    expect(messageOf([failed, failed])).toBe('Combined error with 2 failures');
   });
 });
 

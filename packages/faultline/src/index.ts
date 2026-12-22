@@ -1,21 +1,10 @@
 export { configureErrors, getErrorConfig, resetErrorConfig } from './config';
 export type { ErrorSystemConfig } from './config';
 
-export {
-  getBoundaryMeta,
-  getFactoryMeta,
-  getGroupMeta,
-  isAppError,
-  isSerializedAppError,
-  isSerializedCause,
-  SERIALIZED_ERROR_FORMAT_VERSION,
-} from './error';
+export { isAppError } from './error';
 export type {
   AppError,
-  BoundaryRuntimeMeta,
   ContextFrame,
-  ErrorFactoryRuntimeMeta,
-  ErrorGroupRuntimeMeta,
   SerializedAppError,
   SerializedError,
   SerializedCause,
@@ -36,7 +25,7 @@ export type {
 
 export type { FieldCheck, StandardSchema } from './expose';
 
-export { SystemErrors, combinedError, flattenErrors } from './system-errors';
+export { SystemErrors, flattenErrors } from './system-errors';
 export type {
   CancelledError,
   CombinedAppError,
@@ -91,10 +80,9 @@ export type { BodyCheck, FetchResultOptions } from './fetch-result';
 export type { ProblemDetails, ProblemDetailsOptions, ProblemItem } from './problem-details';
 
 export { defineBoundary } from './boundary';
-export type { Boundary, BoundaryDefinition, BoundaryViolationError } from './boundary';
+export type { Boundary, BoundaryViolationError } from './boundary';
 
 export {
-  SERIALIZED_RESULT_FORMAT_VERSION,
   deserializeResult,
   deserializeError,
   serializeError,
