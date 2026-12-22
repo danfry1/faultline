@@ -9,7 +9,9 @@ const USAGE = `Usage: faultline [path] [options]
 Shows every error in the project: where it is created, which functions fail
 with it, and where it is handled.
 
-  faultline check [path]   Report problems, and exit with 1 if there are errors
+  faultline check [path]        Report problems, and exit with 1 if there are errors
+  faultline diff [ref] [path]   Show how errors changed since the branch left ref,
+                                such as main. Without it, since the last commit
 
 Options:
   --html <file>   Write the overview as a page to open in a browser
@@ -17,16 +19,21 @@ Options:
   --help          Show this
 `;
 
-function readArgs(): { check: boolean; cwd: string; json: boolean; html: string | undefined } | undefined {
+type Command = 'overview' | 'check' | 'diff';
+
+function readArgs(): { command: Command; ref: string; cwd: string; json: boolean; html: string | undefined } | undefined {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { html: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) return undefined;
-  const check = positionals[0] === 'check';
-  const [target = '.', extra] = check ? positionals.slice(1) : positionals;
+  const [first] = positionals;
+  const command = first === 'check' || first === 'diff' ? first : 'overview';
+  const rest = command === 'overview' ? positionals : positionals.slice(1);
+  const ref = (command === 'diff' ? rest.shift() : undefined) ?? 'HEAD';
+  const [target = '.', extra] = rest;
   if (extra) throw new Error(`Unexpected argument: ${extra}`);
-  return { check, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
+  return { command, ref, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
 }
 
 async function main(): Promise<void> {
@@ -46,10 +53,24 @@ async function main(): Promise<void> {
   // Loads the TypeScript compiler, which `--help` does not need
   const { analyzeProject } = await import('./analyze');
   const { renderOverview, renderProblems } = await import('./render-text');
-  const overview = analyzeProject(args.cwd);
   const color = process.stdout.isTTY && !process.env.NO_COLOR;
 
-  if (args.check) {
+  if (args.command === 'diff') {
+    const { GitError, withBase } = await import('./base');
+    const { compare, renderChanges } = await import('./diff');
+    try {
+      const changes = compare(withBase(args.cwd, args.ref, analyzeProject), analyzeProject(args.cwd));
+      console.log(args.json ? JSON.stringify(changes, null, 2) : renderChanges(changes, color));
+    } catch (error) {
+      if (!(error instanceof GitError)) throw error;
+      console.error(error.message);
+      process.exitCode = 2;
+    }
+    return;
+  }
+
+  const overview = analyzeProject(args.cwd);
+  if (args.command === 'check') {
     const { problems, errors } = overview;
     const isEmpty = !errors.some(({ definedAt }) => definedAt);
     console.log(

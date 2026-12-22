@@ -72,7 +72,7 @@ export interface Problem extends Location {
 
 export interface Overview {
   readonly errors: readonly ErrorEntry[];
-  /** The functions that can fail, and those that call them. */
+  /** The functions that can fail, those that call them, and those that create an error. */
   readonly functions: readonly FunctionEntry[];
   readonly boundaries: readonly BoundaryEntry[];
   readonly rawThrows: readonly RawThrow[];
@@ -641,8 +641,8 @@ export function analyzeProject(directory: string): Overview {
   return {
     errors: [...errors.values()].sort((a, b) => a.tag.localeCompare(b.tag)),
     functions: [...functions.values()]
+      .filter(({ entry, creates }) => entry.errors.length > 0 || entry.calls.length > 0 || creates.size > 0)
       .map(({ entry }) => entry)
-      .filter((entry) => entry.errors.length > 0 || entry.calls.length > 0)
       .sort((a, b) => a.name.localeCompare(b.name)),
     boundaries: boundaries.sort((a, b) => a.name.localeCompare(b.name)),
     rawThrows: rawThrows.sort((a, b) => a.type.localeCompare(b.type) || a.file.localeCompare(b.file) || a.line - b.line),
