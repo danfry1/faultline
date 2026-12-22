@@ -142,6 +142,50 @@ describe('faultline', () => {
     expect(stdout).toBe('errors.ts:10: warning: User.Unauthorized is defined but never created. [unused-error]\n');
   });
 
+  test('explains one error, found by its tag, its code or a part of them', () => {
+    const booking = join(root, 'examples/booking');
+    const { stdout } = faultline('explain', 'BOOKING_SOLD_OUT', booking);
+    expect(stdout).toBe(`Booking.SoldOut  BOOKING_SOLD_OUT
+Defined at errors.ts:16
+
+Clients get
+  HTTP 409, with its code, the message, \`seatsLeft\`
+
+Created
+  store.ts:29
+    return err(BookingErrors.SoldOut({ eventId, seatsLeft: event.seats_left }));
+
+Path, from where it starts to where it ends
+  openStore.hold store.ts:16  creates it
+  └ openStore.reserve store.ts:40
+    └ book service.ts:20
+      └ serve server.ts:6  sends it to clients
+  createBooking client.ts:7  gets it from a response, or from code that does not declare it
+  └ submit client.ts:16  handles it
+
+Handled by name
+  client.ts:24
+    case 'Booking.SoldOut': form.fields.seats = \`Only \${e.data.seatsLeft} left\`; break;
+`);
+    for (const query of ['Booking.SoldOut', 'soldout', 'sold_o']) expect(faultline('explain', query, booking).stdout).toBe(stdout);
+    expect(JSON.parse(faultline('explain', 'soldout', booking, '--json').stdout)).toMatchObject({ tag: 'Booking.SoldOut' });
+  });
+
+  test('explains what becomes of an error, and what is wrong with it', () => {
+    const explain = (error: string, app: string): string => faultline('explain', error, fixture(app)).stdout;
+    expect(explain('Order.Internal', 'sending-app')).toContain('HTTP 500, and nothing about the error\n');
+    expect(explain('Order.Internal', 'sending-app')).toContain('Problems\n  Order.Internal has no status');
+    expect(explain('Feed.Down', 'passing-app')).toContain('├ awaited index.ts:18  lets it through, and does not declare it');
+    expect(explain('User.NotFound', 'sample-app')).toContain('Mapped by a boundary\n  domain-to-http: User.NotFound → Http.NotFound');
+  });
+
+  test('says which errors there are when it is not clear which one is meant', () => {
+    const booking = join(root, 'examples/booking');
+    expect(faultline('explain', 'booking.', booking)).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('Several errors match "booking.":\n  Booking.AlreadyBooked') });
+    expect(faultline('explain', 'nope', booking)).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('No error matches "nope"') });
+    expect(faultline('explain')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('Which error?') });
+  });
+
   test('explains itself, and rejects options it does not know', () => {
     expect(faultline('--help')).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('Usage: faultline') });
     expect(faultline('--nope')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('--nope') });
