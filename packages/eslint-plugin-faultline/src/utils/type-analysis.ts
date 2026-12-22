@@ -62,12 +62,22 @@ export const errorTags = remembered<string[]>(function* (checker, type) {
 });
 
 /** The tags a promise can reject with. Only a TypedPromise declares them. */
-const rejectionTags = remembered<string[]>(function* (checker, type) {
+export const rejectionTags = remembered<string[]>(function* (checker, type) {
   const tags = new Set<string>();
   for (const member of yield* membersOf(type)) {
     if (!member.isTypeReference() || member.getSymbol()?.name !== 'TypedPromise') continue;
     const [, errors] = yield* checker.getTypeArguments.gen(member);
     if (errors) for (const tag of yield* errorTags(checker, errors)) tags.add(tag);
+  }
+  return [...tags];
+});
+
+/** The tags that the promises in a list can reject with. */
+export const listRejectionTags = remembered<string[]>(function* (checker, type) {
+  if (!canHaveMembers(type) || !type.isTypeReference() || !(yield* isList(checker, type))) return [];
+  const tags = new Set<string>();
+  for (const element of yield* checker.getTypeArguments.gen(type)) {
+    for (const tag of yield* rejectionTags(checker, element)) tags.add(tag);
   }
   return [...tags];
 });

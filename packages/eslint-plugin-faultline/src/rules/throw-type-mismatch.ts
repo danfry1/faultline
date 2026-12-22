@@ -3,6 +3,8 @@ import type { Type } from '@typescript/native/sync';
 import { analyzeCatch, isRethrow } from '../utils/catch-clause';
 import { canHaveMembers, errorTags, isAny, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
+import { declaredRejections, nameOf, rejectingParts } from '../utils/rejections';
+import type { Rejecting } from '../utils/rejections';
 import { createRule } from '../utils/create-rule';
 import { ts } from '../utils/compiler';
 import { getTypeServices } from '../utils/type-services';
@@ -37,53 +39,11 @@ const NEVER_ANY = new Set<string>([
   'TemplateLiteral',
 ]);
 
-/** A call whose error reaches the caller of `fn`, unless a catch around `at` handles it. */
-interface Call {
-  readonly call: TSESTree.CallExpression;
+/** Something whose error reaches the caller of `fn`, unless a catch around `at` handles it. */
+interface Failure {
+  readonly source: Rejecting;
   readonly fn: FunctionNode;
   readonly at: TSESTree.Node | undefined;
-}
-
-const nameOf = (callee: TSESTree.Node): string | undefined =>
-  callee.type === 'Identifier'
-    ? callee.name
-    : callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
-      ? callee.property.name
-      : undefined;
-
-/** `Promise.all([...])` and `Promise.race([...])` reject with the error of any element. */
-function promiseListElements(call: TSESTree.CallExpression): TSESTree.Node[] | undefined {
-  const { callee } = call;
-  const isList =
-    callee.type === 'MemberExpression' &&
-    callee.object.type === 'Identifier' &&
-    callee.object.name === 'Promise' &&
-    ['all', 'race'].includes(nameOf(callee) ?? '');
-  const [list] = call.arguments;
-  let inner: TSESTree.Node | undefined = list;
-  while (inner?.type === 'TSAsExpression') inner = inner.expression;
-  return isList && inner?.type === 'ArrayExpression'
-    ? inner.elements.filter((element) => element !== null)
-    : undefined;
-}
-
-/** The calls whose rejection becomes the rejection of `node`. Nested awaits are visited on their own. */
-function rejectingCalls(node: TSESTree.Node): TSESTree.CallExpression[] {
-  switch (node.type) {
-    case 'CallExpression':
-      return promiseListElements(node)?.flatMap(rejectingCalls) ?? [node];
-    case 'ConditionalExpression':
-      return [node.consequent, node.alternate].flatMap(rejectingCalls);
-    case 'LogicalExpression':
-      return [node.left, node.right].flatMap(rejectingCalls);
-    case 'TSAsExpression':
-    case 'TSNonNullExpression':
-    case 'TSSatisfiesExpression':
-    case 'ChainExpression':
-      return rejectingCalls(node.expression);
-    default:
-      return [];
-  }
 }
 
 export const throwTypeMismatch = createRule({
@@ -100,7 +60,7 @@ export const throwTypeMismatch = createRule({
       undeclaredThrow:
         'Function declares that it throws [{{declaredTags}}] but this throw statement could not be verified. Consider using a typed error factory.',
       transitiveError:
-        '{{calleeName}}() can throw [{{undeclaredTags}}] which are not declared in this function\'s errors [{{declaredTags}}]. Declare or catch them.',
+        '{{source}} can throw [{{undeclaredTags}}] which are not declared in this function\'s errors [{{declaredTags}}]. Declare or catch them.',
     },
     schema: [],
   },
@@ -173,15 +133,20 @@ export const throwTypeMismatch = createRule({
       return yield* thrownTags(checker, signatures);
     }
 
-    function checkCall({ call, at }: Call, thrown: readonly string[], declaredTags: readonly string[]): void {
+    const nameOfSource = ({ kind, node }: Rejecting): string => {
+      if (kind === 'list') return 'A promise in this list';
+      return kind === 'call' ? `${nameOf(node.callee) ?? 'callee'}()` : (nameOf(node) ?? 'This promise');
+    };
+
+    function checkFailure({ source, at }: Failure, thrown: readonly string[], declaredTags: readonly string[]): void {
       const undeclaredTags = thrown.filter((tag) => !declaredTags.includes(tag) && !(at && isCaught(at, tag)));
 
       if (undeclaredTags.length > 0) {
         context.report({
-          node: call,
+          node: source.node,
           messageId: 'transitiveError',
           data: {
-            calleeName: nameOf(call.callee) ?? 'callee',
+            source: nameOfSource(source),
             undeclaredTags: undeclaredTags.join(', '),
             declaredTags: declaredTags.join(', '),
           },
@@ -210,14 +175,15 @@ export const throwTypeMismatch = createRule({
       return yield* errorTags(checker, yield* checker.getTypeAtLocation.gen(toTs(thrown)));
     }
 
-    const calls: Call[] = [];
+    const failures: Failure[] = [];
     const throws: { readonly argument: TSESTree.Node; readonly fn: FunctionNode }[] = [];
 
     /** `at` is where the error surfaces, or `undefined` if no catch in this function can see it. */
-    function addCalls(expression: TSESTree.Node, at?: TSESTree.Node): void {
-      for (const call of rejectingCalls(expression)) {
-        const fn = enclosingFunction(call);
-        if (fn) calls.push({ call, fn, at });
+    function addFailures(expression: TSESTree.Node, at?: TSESTree.Node): void {
+      const fn = enclosingFunction(expression);
+      if (!fn) return;
+      for (const source of rejectingParts(expression)) {
+        failures.push({ source, fn, at });
       }
     }
 
@@ -228,30 +194,31 @@ export const throwTypeMismatch = createRule({
         if (fn) throws.push({ argument: node.argument, fn });
       },
 
-      // Errors of awaited and returned calls propagate to the caller of this function
+      // Errors of awaited and returned promises propagate to the caller of this function
 
       AwaitExpression(node: TSESTree.AwaitExpression) {
-        addCalls(node.argument, node);
+        addFailures(node.argument, node);
       },
 
       // A promise returned without await is not caught by a surrounding try
       ReturnStatement(node: TSESTree.ReturnStatement) {
-        if (node.argument) addCalls(node.argument);
+        if (node.argument) addFailures(node.argument);
       },
 
       ArrowFunctionExpression(node: TSESTree.ArrowFunctionExpression) {
-        if (node.body.type !== 'BlockStatement') addCalls(node.body);
+        if (node.body.type !== 'BlockStatement') addFailures(node.body);
       },
 
       'Program:exit'() {
-        const thrown = ask(calls.map(({ call }) => tagsThrownBy(call)));
-        // Most calls throw no typed error, so most functions need no look
-        const failing = calls.flatMap((call, i) => (thrown[i]?.length ? [{ call, tags: thrown[i] }] : []));
-        const declared = declaredTags(new Set([...failing.map(({ call }) => call.fn), ...throws.map(({ fn }) => fn)]));
+        const thrown = ask(failures.map(({ source }) =>
+          source.kind === 'call' ? tagsThrownBy(source.node) : declaredRejections(services, source)));
+        // Most of them throw no typed error, so most functions need no look
+        const failing = failures.flatMap((failure, i) => (thrown[i]?.length ? [{ failure, tags: thrown[i] }] : []));
+        const declared = declaredTags(new Set([...failing.map(({ failure }) => failure.fn), ...throws.map(({ fn }) => fn)]));
 
-        for (const { call, tags } of failing) {
-          const declaredHere = declared.get(call.fn);
-          if (declaredHere) checkCall(call, tags, declaredHere);
+        for (const { failure, tags } of failing) {
+          const declaredHere = declared.get(failure.fn);
+          if (declaredHere) checkFailure(failure, tags, declaredHere);
         }
 
         const checkedThrows = throws.filter(({ fn }) => declared.has(fn));

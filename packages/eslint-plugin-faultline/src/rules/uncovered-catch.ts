@@ -4,6 +4,7 @@ import { errorTags, factoryTags, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
 import { analyzeCatch, rejectionHandlerOf, walkNode } from '../utils/catch-clause';
 import type { Handler } from '../utils/catch-clause';
+import { declaredRejections, promiseList, rejectingParts } from '../utils/rejections';
 import { createRule } from '../utils/create-rule';
 import { getTypeServices } from '../utils/type-services';
 
@@ -52,6 +53,16 @@ export const uncoveredCatch = createRule({
       return yield* errorTags(checker, yield* checker.getTypeAtLocation.gen(toTs(expression)));
     }
 
+    /** Promises that were started elsewhere and fail here, such as `user` in `await user`. */
+    const promisesIn = (awaited: TSESTree.Node): Source[] =>
+      rejectingParts(awaited).flatMap((part) =>
+        part.kind === 'call'
+          ? []
+          : [{
+              functionName: nameOf(part.node.type === 'CallExpression' ? part.node.callee : part.node),
+              tags: declaredRejections(services, part),
+            }]);
+
     const handlers: { readonly handler: Handler; readonly sources: readonly Source[] }[] = [];
 
     return {
@@ -65,7 +76,11 @@ export const uncoveredCatch = createRule({
         if (callee.type === 'MemberExpression' && rejectionHandlerOf(callee.object) === fn) return;
         handlers.push({
           handler: { node: fn, param: fn.params[0], body: fn.body },
-          sources: [{ functionName: nameOf(callee), tags: thrownBy(node) }],
+          sources: [
+            { functionName: nameOf(callee), tags: thrownBy(node) },
+            // Promise.all(ids.map(load)).catch(…)
+            ...(promiseList(node) ? promisesIn(node) : []),
+          ],
         });
       },
 
@@ -95,6 +110,8 @@ export const uncoveredCatch = createRule({
 
           if (astNode.type === 'ThrowStatement' && astNode.argument) {
             sources.push({ functionName: 'throw', tags: typeTags(astNode.argument) });
+          } else if (astNode.type === 'AwaitExpression') {
+            sources.push(...promisesIn(astNode.argument));
           } else if (astNode.type === 'CallExpression') {
             // `.catch(…)` in the try block deals with the errors itself
             if (rejectionHandlerOf(astNode)) return;
@@ -185,7 +202,7 @@ export const uncoveredCatch = createRule({
           const uniqueMissing = [...new Set(missingTags.map((m) => m.tag))];
           const details = missingTags
             .filter((m, i, arr) => arr.findIndex((x) => x.tag === m.tag) === i)
-            .map((m) => `${m.functionName === 'throw' ? 'the try block throws' : `${m.functionName}() can throw`} ${m.tag}`)
+            .map((m) => `${m.functionName === 'throw' ? 'the try block throws' : `${m.functionName} can throw`} ${m.tag}`)
             .join('; ');
 
           for (const call of narrowErrorCalls) {
