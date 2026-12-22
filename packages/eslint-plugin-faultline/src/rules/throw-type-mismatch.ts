@@ -5,6 +5,7 @@ import { canHaveMembers, errorTags, isAny, thrownTags } from '../utils/type-anal
 import type { Question } from '../utils/type-analysis';
 import { callbackExit, declaredRejections, nameOf, rejectingParts } from '../utils/rejections';
 import type { Rejecting } from '../utils/rejections';
+import { addToSources } from '../utils/suggestions';
 import { createRule } from '../utils/create-rule';
 import { ts } from '../utils/compiler';
 import { getTypeServices } from '../utils/type-services';
@@ -75,12 +76,15 @@ export const throwTypeMismatch = createRule({
         'Function declares that it throws [{{declaredTags}}] but this throw statement could not be verified. Consider using a typed error factory.',
       transitiveError:
         '{{source}} can throw [{{undeclaredTags}}] which are not declared in this function\'s errors [{{declaredTags}}]. Declare or catch them.',
+      addToThrows: 'Add {{errors}} to the errors that it declares',
     },
+    hasSuggestions: true,
     schema: [],
   },
   create(context) {
-    const services = getTypeServices(context);
-    if (!services) return {};
+    const opened = getTypeServices(context);
+    if (!opened) return {};
+    const services = opened;
     const { checker, toTs, ask } = services;
 
     /** What declares the errors of a function, the most specific first. */
@@ -134,7 +138,7 @@ export const throwTypeMismatch = createRule({
           const { rethrows, testedTags } = analyzeCatch(
             { node: parent.handler, param: parent.handler.param, body: parent.handler.body },
             context.sourceCode.visitorKeys,
-            { checker, toTs, ask },
+            services,
           );
           if (!rethrows || testedTags.has(tag)) return true;
         }
@@ -158,7 +162,14 @@ export const throwTypeMismatch = createRule({
       return kind === 'call' ? `${nameOf(node.callee) ?? 'callee'}()` : (nameOf(node) ?? 'This promise');
     };
 
-    function checkFailure({ source, at }: Failure, thrown: readonly string[], declaredTags: readonly string[]): void {
+    /** Adds errors to `throws(…)`. Other declarations, such as an interface, may have more users. */
+    const suggestDeclaring = (fn: FunctionNode, tags: readonly string[]) => {
+      const { parent } = fn;
+      if (parent?.type !== 'CallExpression' || nameOf(parent.callee) !== 'throws' || parent.arguments[1] !== fn) return [];
+      return addToSources(context.sourceCode, services, parent.arguments[0], tags, 'addToThrows');
+    };
+
+    function checkFailure({ source, fn, at }: Failure, thrown: readonly string[], declaredTags: readonly string[]): void {
       const undeclaredTags = thrown.filter((tag) => !declaredTags.includes(tag) && !(at && isCaught(at, tag)));
 
       if (undeclaredTags.length > 0) {
@@ -170,11 +181,12 @@ export const throwTypeMismatch = createRule({
             undeclaredTags: undeclaredTags.join(', '),
             declaredTags: declaredTags.join(', '),
           },
+          suggest: suggestDeclaring(fn, undeclaredTags),
         });
       }
     }
 
-    function checkThrow(node: TSESTree.Node, thrown: readonly string[], declaredTags: readonly string[]): void {
+    function checkThrow(node: TSESTree.Node, fn: FunctionNode, thrown: readonly string[], declaredTags: readonly string[]): void {
       if (thrown.length > 0) {
         const undeclared = thrown.filter((tag) => !declaredTags.includes(tag) && !isCaught(node, tag));
         if (undeclared.length > 0) {
@@ -182,6 +194,7 @@ export const throwTypeMismatch = createRule({
             node,
             messageId: 'mismatch',
             data: { thrownTag: undeclared.join(', '), declaredTags: declaredTags.join(', ') },
+            suggest: suggestDeclaring(fn, undeclared),
           });
         }
       } else if (node.type === 'NewExpression' || node.type === 'Literal' || node.type === 'Identifier') {
@@ -243,7 +256,7 @@ export const throwTypeMismatch = createRule({
 
         const checkedThrows = throws.filter(({ fn }) => declared.has(fn));
         const thrownHere = ask(checkedThrows.map(({ argument }) => typeTags(argument)));
-        checkedThrows.forEach(({ argument, fn }, i) => checkThrow(argument, thrownHere[i] ?? [], declared.get(fn) ?? []));
+        checkedThrows.forEach(({ argument, fn }, i) => checkThrow(argument, fn, thrownHere[i] ?? [], declared.get(fn) ?? []));
       },
     };
   },

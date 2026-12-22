@@ -14,6 +14,7 @@ interface Rule {
     readonly docs: { readonly description: string; readonly url: string };
     readonly messages: Record<string, string>;
     readonly schema: object[];
+    readonly hasSuggestions?: boolean;
   };
   create(context: object): Record<string, (node: unknown) => void>;
 }

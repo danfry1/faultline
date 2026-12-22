@@ -52,6 +52,30 @@ End the block with `throw e` to pass on what you do not handle, keep the error a
 
 Reports a function that throws an error missing from its `throws` list, itself or through a function it calls.
 
+## Apply a suggestion
+
+Editors offer these for a report, and `oxlint --fix-suggestions` applies the first one everywhere. Missing imports are added.
+
+| Report | Suggestions |
+|---|---|
+| A function throws an error that `throws` does not list | Add the error to the list |
+| A catch block ignores every error | Keep the block for the errors it can get, and rethrow anything else. Or rethrow those errors |
+| A catch block handles some errors and drops others | Rethrow the others |
+| `narrowError` is not given every error | Add the missing ones |
+
+The first one for a catch block also stops it from hiding bugs:
+
+```ts
+try {
+  return await getUser(id);
+} catch (error) {
+  if (!isErrorTag(error, UserErrors.NotFound) && !isErrorTag(error, UserErrors.Unauthorized)) throw error; // added
+  return null;
+}
+```
+
+They change what the code does or declares, so `--fix` leaves them alone. Look at the result before you commit it. If some reports are left, run the command again: fixes in one file that add the same imports are applied one at a time.
+
 ## Limits
 
 The two catch rules see only functions declared with `throws`, or that return a `TypedPromise`. See [the full list](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) of what they miss.

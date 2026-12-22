@@ -65,6 +65,10 @@ Ensures a `catch` block accounts for every faultline error type the `try` block 
 
 Checks functions that declare their errors, with `throws(errors, fn)` or a `TypedPromise<T, E>` return type. Every `throw`, and every error of an awaited or returned call, must be declared or caught in the function.
 
+## Suggestions
+
+`uncovered-catch` and `throw-type-mismatch` suggest a fix for most reports, with the imports it needs: declare the error, rethrow it, or keep a catch block for the errors it is meant for. Apply them in the editor, or everywhere with `oxlint --fix-suggestions`. See [the documentation](https://danfry1.github.io/faultline/docs/linting.html#apply-a-suggestion).
+
 ## Known limitations
 
 These rules use static type analysis, and some patterns can't be analyzed reliably (implicit return types, generic helpers, dynamic throws, getters, etc.). Each is documented — with the rationale and a workaround — in [LIMITATIONS.md](./LIMITATIONS.md). Read it before filing a false-negative report; the gap may be a documented constraint with a one-line fix on your side (usually: annotate the throwing function's error-typed return).
