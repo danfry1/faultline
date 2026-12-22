@@ -1,4 +1,4 @@
-import { flattenErrors, fromProblemDetails, type InferReceived, type UnexpectedError } from 'faultline';
+import { flattenErrors, fromErrorResponse, type InferReceived, type UnexpectedError } from 'faultline';
 import { SignupErrors, type SignupForm, type User } from './errors';
 import { handler } from './server';
 
@@ -8,11 +8,10 @@ export async function submit(form: SignupForm): Promise<string[]> {
   const response = await handler(
     new Request('https://example.com/api/signup', { method: 'POST', body: JSON.stringify(form) }),
   );
-  const body: unknown = await response.json();
-  console.log('  response:  ', response.status, JSON.stringify(body));
-  if (response.ok) return [`Welcome, ${(body as User).email}!`];
+  console.log('  response:  ', response.status, await response.clone().text());
+  if (response.ok) return [`Welcome, ${((await response.json()) as User).email}!`];
 
-  const error = fromProblemDetails(body, SignupErrors);
+  const error = await fromErrorResponse(response, SignupErrors);
   return flattenErrors(error).map(messageFor);
 }
 

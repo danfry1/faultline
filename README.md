@@ -26,7 +26,7 @@ const SignupErrors = defineErrors('Signup', {
 **Throw it** on the server, and turn whatever was thrown into a response:
 
 ```ts
-import { toProblemDetails } from 'faultline';
+import { toErrorResponse } from 'faultline';
 
 async function handler(request: Request) {
   try {
@@ -35,8 +35,7 @@ async function handler(request: Request) {
     if (existing) throw SignupErrors.EmailTaken({ email, existingUserId: existing.id });
     return Response.json(await db.users.create({ email }), { status: 201 });
   } catch (thrown) {
-    const problem = toProblemDetails(thrown); // anything unexpected becomes a bare 500
-    return Response.json(problem, { status: problem.status });
+    return toErrorResponse(thrown); // anything unexpected becomes a bare 500
   }
 }
 ```
@@ -44,11 +43,11 @@ async function handler(request: Request) {
 **Handle it** in the browser, with its type intact:
 
 ```ts
-import { fromProblemDetails } from 'faultline';
+import { fromErrorResponse } from 'faultline';
 
 const response = await fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email }) });
 if (!response.ok) {
-  const error = fromProblemDetails(await response.json().catch(() => undefined), SignupErrors);
+  const error = await fromErrorResponse(response, SignupErrors);
 
   if (error._tag === 'Signup.EmailTaken') showFieldError('email', `${error.data.email} is taken`);
   else showBanner('Something went wrong. Try again.');
@@ -492,10 +491,10 @@ else respondWith(result.value);
 
 ### HTTP Responses
 
-`toProblemDetails` turns any thrown value into an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem body that is safe to send to a client:
+`toErrorResponse` turns any thrown value into a `Response` that is safe to send to a client, with an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem body:
 
 ```ts
-import { fromUnknown, toProblemDetails } from 'faultline';
+import { fromUnknown, toErrorResponse } from 'faultline';
 
 async function handler(request: Request): Promise<Response> {
   try {
@@ -504,11 +503,7 @@ async function handler(request: Request): Promise<Response> {
     const error = fromUnknown(thrown);
     logger.error({ ...error.toJSON(), stack: error.stack }); // full detail, for your logs
 
-    const problem = toProblemDetails(thrown, { instance: new URL(request.url).pathname });
-    return Response.json(problem, {
-      status: problem.status,
-      headers: { 'content-type': 'application/problem+json' },
-    });
+    return toErrorResponse(thrown, { instance: new URL(request.url).pathname });
   }
 }
 // 404 → { type: 'about:blank', title: 'Not Found', status: 404,
@@ -545,17 +540,15 @@ const SignupErrors = defineErrors('Signup', {
 });
 ```
 
-`toProblemDetails` sends those fields. On the client, `fromProblemDetails` checks them and turns the response back into the same typed error:
+The response carries those fields. On the client, `fromErrorResponse` checks them and turns the response back into the same typed error:
 
 ```ts
-import { err, flattenErrors, fromProblemDetails, isErr, ok } from 'faultline';
+import { err, flattenErrors, fromErrorResponse, isErr, ok } from 'faultline';
 
 async function signUp(form: FormData) {
   const response = await fetch('/api/signup', { method: 'POST', body: form });
   if (response.ok) return ok((await response.json()) as User);
-
-  const body = await response.json().catch(() => undefined);
-  return err(fromProblemDetails(body, SignupErrors));
+  return err(await fromErrorResponse(response, SignupErrors));
 }
 
 const result = await signUp(form);
@@ -583,7 +576,7 @@ if (isErr(result)) {
 
 - **The compiler verifies `expose`.** It rejects unknown fields, a check that does not fit the field's type, a missing value in a list, and errors without a 4xx or 5xx status. A `Date` arrives as a string, so it needs a schema that converts it back.
 - **The client type has only the exposed fields.** Reading `e.data.existingUserId` does not compile. Use `InferReceived<typeof SignupErrors>` to name the type.
-- **Anything unrecognized is `System.Unexpected`**: a 5xx without `expose`, a proxy's HTML page, an error newer than the client, or a field that fails its check. The body is its `cause`.
+- **Anything unrecognized is `System.Unexpected`**: a 5xx without `expose`, a proxy's HTML page, an error newer than the client, or a field that fails its check. The HTTP status is in `data.status`, and the body is its `cause`.
 
 Narrow received errors by `_tag`. `isErrorTag` and `narrowError` describe the full server-side `data`.
 
@@ -775,6 +768,8 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 
 | Export | Description |
 |---|---|
+| `toErrorResponse(thrown, options?)` | Client-safe `Response` with that body, its status and content type |
+| `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
