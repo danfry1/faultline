@@ -34,7 +34,8 @@ describe('faultline', () => {
       definedAt: { file: 'errors.ts', line: 16 },
       createdAt: [{ file: 'store.ts', line: 29, in: 'openStore.hold' }],
       handledAt: [{ file: 'client.ts', line: 24, in: 'submit' }],
-      endsIn: ['serve'],
+      sentBy: ['serve'],
+      endsIn: [],
       undeclaredBy: [],
     });
     expect(functions.find(({ name }) => name === 'book')?.calls).toEqual(['checkEmail', 'checkSeats', 'openStore.reserve']);
@@ -71,6 +72,30 @@ describe('faultline', () => {
       endsIn: ['caught', 'swallowed', 'twoHandlers', 'handler', 'storedAndCaught', 'started'],
     });
     expect(functions.find(({ name }) => name === 'load')?.errors).toEqual(['Feed.Closed', 'Feed.Down', 'Feed.Late']);
+  });
+
+  test('finds the functions that send an error to clients', () => {
+    const { errors, functions, problems } = overview(fixture('sending-app'));
+    const destinations = (tag: string) => {
+      const { sentBy, endsIn } = errors.find((error) => error.tag === tag)!;
+      return { sentBy, endsIn };
+    };
+
+    expect(destinations('Order.Missing')).toEqual({
+      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'sendsAnother'], endsIn: ['logged'],
+    });
+    expect(destinations('Order.Closed')).toEqual({
+      sentBy: ['direct', 'ownError', 'throughHelpers'], endsIn: ['logged', 'sendsAnother'],
+    });
+    expect(functions.find(({ name }) => name === 'checkBoth')?.errors).toEqual(['Order.Missing', 'System.Combined']);
+    expect(problems).toEqual([expect.objectContaining({
+      code: 'sent-without-status', message: 'Order.Internal has no status, so clients of direct get a bare 500.', line: 6,
+    })]);
+  });
+
+  test('knows where errors of faultline itself are handled', () => {
+    const { errors } = overview(join(root, 'examples/booking'));
+    expect(errors.find(({ tag }) => tag === 'System.Unexpected')?.handledAt).toEqual([{ file: 'client.ts', line: 29, in: 'submit' }]);
   });
 
   test('shows once what all errors of a group have in common', () => {
