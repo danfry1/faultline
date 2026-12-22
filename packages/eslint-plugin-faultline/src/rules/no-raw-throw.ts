@@ -35,6 +35,21 @@ function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
   return false;
 }
 
+/** Whether the function around it takes a `never`, as `assertNever(value: never)` does: the throw cannot happen. */
+function isUnreachable(node: TSESTree.ThrowStatement): boolean {
+  for (let current: TSESTree.Node | undefined = node.parent; current; current = current.parent) {
+    if (
+      current.type !== 'FunctionDeclaration' &&
+      current.type !== 'FunctionExpression' &&
+      current.type !== 'ArrowFunctionExpression'
+    ) continue;
+    return current.params.some(
+      (param) => param.type === 'Identifier' && param.typeAnnotation?.typeAnnotation.type === 'TSNeverKeyword',
+    );
+  }
+  return false;
+}
+
 export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Options>({
   name: 'no-raw-throw',
   meta: {
@@ -72,7 +87,7 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Opti
         const argument = node.argument;
 
         // `throw e` passes on an error that someone else threw
-        if (isRethrow(node)) return;
+        if (isRethrow(node) || isUnreachable(node)) return;
 
         if (allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
           // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode

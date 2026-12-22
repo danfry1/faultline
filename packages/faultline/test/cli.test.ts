@@ -29,11 +29,13 @@ describe('faultline', () => {
       tag: 'Booking.SoldOut',
       code: 'BOOKING_SOLD_OUT',
       status: 409,
+      visible: true,
       exposed: ['seatsLeft'],
       definedAt: { file: 'errors.ts', line: 16 },
       createdAt: [{ file: 'store.ts', line: 29, in: 'openStore.hold' }],
       handledAt: [{ file: 'client.ts', line: 22, in: 'submit' }],
       endsIn: ['serve'],
+      undeclaredBy: [],
     });
     expect(functions.find(({ name }) => name === 'book')?.calls).toEqual(['checkEmail', 'checkSeats', 'openStore.reserve']);
   });
@@ -55,9 +57,41 @@ describe('faultline', () => {
   test('prints an overview', () => {
     const { stdout, exitCode } = faultline(fixture('sample-app'));
     expect(exitCode).toBe(0);
-    expect(stdout).toStartWith('4 errors · 3 functions that can fail · 1 boundary · 1 problem');
-    expect(stdout).toContain('  Unauthorized  401\n    reaches  getUser');
+    expect(stdout).toStartWith('4 errors · 3 functions that can fail · 1 boundary · 1 untyped throw · 1 problem');
+    expect(stdout).toContain('  Unauthorized  401\n    reaches     getUser');
     expect(stdout).toContain('  domain-to-http boundaries.ts:5\n    User.NotFound → Http.NotFound');
+  });
+
+  test('tells errors that a function lets through from those it catches', () => {
+    const { errors, functions } = overview(fixture('passing-app'));
+
+    expect(errors.find(({ tag }) => tag === 'Feed.Down')).toMatchObject({
+      visible: true,
+      undeclaredBy: ['awaited', 'arrow', 'batch', 'outsideTry', 'rethrownLater', 'Client.load'],
+      endsIn: ['caught', 'swallowed', 'twoHandlers', 'handler', 'started'],
+    });
+    expect(functions.find(({ name }) => name === 'load')?.errors).toEqual(['Feed.Closed', 'Feed.Down', 'Feed.Late']);
+  });
+
+  test('shows once what all errors of a group have in common', () => {
+    const { stdout } = faultline(fixture('passing-app'));
+    expect(stdout.match(/swallowed/g)).toHaveLength(1);
+    expect(stdout).toContain('Feed index.ts\n  All of them\n    undeclared  awaited, arrow');
+    expect(stdout).toContain('  Down  503  clients see the message\n    created     load (index.ts:');
+    // The name is told apart by its file, which the location has already
+    expect(stdout).not.toContain('(index.ts) (index.ts');
+  });
+
+  test('says where to start in a project without errors', () => {
+    const { rawThrows } = overview(fixture('untyped-app'));
+    expect(rawThrows).toEqual([
+      { type: 'Error', file: 'index.ts', line: 3, in: 'load' },
+      { type: 'NotFoundError', file: 'index.ts', line: 4, in: 'load' },
+    ]);
+    expect(faultline(fixture('untyped-app')).stdout).toContain('a place to start\n  Error  1 throw\n    index.ts:3\n');
+    expect(faultline('check', fixture('untyped-app'))).toMatchObject({
+      exitCode: 0, stdout: expect.stringContaining('no errors are defined with faultline yet'),
+    });
   });
 
   test('writes a page that runs on its own and cannot be broken out of', () => {

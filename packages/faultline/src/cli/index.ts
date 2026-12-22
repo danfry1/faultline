@@ -50,8 +50,15 @@ async function main(): Promise<void> {
   const color = process.stdout.isTTY && !process.env.NO_COLOR;
 
   if (args.check) {
-    const { problems } = overview;
-    console.log(args.json ? JSON.stringify(problems, null, 2) : renderProblems(problems, color));
+    const { problems, errors } = overview;
+    const isEmpty = !errors.some(({ definedAt }) => definedAt);
+    console.log(
+      args.json
+        ? JSON.stringify(problems, null, 2)
+        : isEmpty
+          ? 'Nothing to check: no errors are defined with faultline yet. Run `faultline` to see where to start.'
+          : renderProblems(problems, color),
+    );
     if (problems.some(({ severity }) => severity === 'error')) process.exitCode = 1;
   } else if (args.html) {
     const { renderPage } = await import('./render-html');

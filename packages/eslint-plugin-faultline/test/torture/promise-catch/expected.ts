@@ -17,4 +17,9 @@ export const expected: RuleExpectation[] = [
   { rule: 'no-raw-throw', line: 30, messageId: 'noRawThrowUseFactory' },
   { rule: 'uncovered-catch', line: 33, shouldNotReport: true, note: 'already caught in the try block' },
   { rule: 'throw-type-mismatch', line: 37, shouldNotReport: true },
+  { rule: 'uncovered-catch', line: 43, shouldNotReport: true, note: 'the function receives the error' },
+  { rule: 'uncovered-catch', line: 46, shouldNotReport: true, note: 'the function receives the error' },
+  { rule: 'uncovered-catch', line: 49, messageId: 'uncheckedCatch' },
+  { rule: 'uncovered-catch', line: 52, messageId: 'uncheckedCatch' },
+  { rule: 'no-raw-throw', line: 55, shouldNotReport: true, note: 'it cannot be called' },
 ];

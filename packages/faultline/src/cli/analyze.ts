@@ -18,6 +18,8 @@ export interface ErrorEntry {
   readonly tag: string;
   readonly code?: string;
   readonly status?: number;
+  /** Whether clients see its message and code: a 4xx, or a 5xx with `expose`. */
+  readonly visible: boolean;
   /** The `data` fields that clients may see. */
   readonly exposed: readonly string[];
   /** Missing for errors that faultline itself defines. */
@@ -27,6 +29,14 @@ export interface ErrorEntry {
   readonly handledAt: readonly Place[];
   /** Functions that call something that fails with this error, and neither name it nor fail with it. */
   readonly endsIn: readonly string[];
+  /** Functions that let it pass through as a thrown error, without declaring it. */
+  readonly undeclaredBy: readonly string[];
+}
+
+/** `throw new Error(…)`: a failure that no type mentions. */
+export interface RawThrow extends Place {
+  /** The class that is thrown. */
+  readonly type: string;
 }
 
 export interface FunctionEntry extends Location {
@@ -62,6 +72,7 @@ export interface Overview {
   /** The functions that can fail, and those that call them. */
   readonly functions: readonly FunctionEntry[];
   readonly boundaries: readonly BoundaryEntry[];
+  readonly rawThrows: readonly RawThrow[];
   readonly problems: readonly Problem[];
 }
 
@@ -118,6 +129,14 @@ function failureTags(checker: Checker, returnType: Type): string[] {
     ];
   });
 }
+
+/** The errors that a call with this return type rejects with, rather than returns in a Result. */
+const rejectionTags = (checker: Checker, returnType: Type): string[] =>
+  membersOf(returnType).flatMap((member) => {
+    if (!member.isTypeReference() || member.getSymbol()?.name !== 'TypedPromise') return [];
+    const [, error] = checker.getTypeArguments(member);
+    return error ? errorTags(checker, error) : [];
+  });
 
 // Syntax
 
@@ -178,6 +197,41 @@ const isNamespace = (node: TS.Node): boolean =>
     node.initializer !== undefined &&
     ts.isObjectLiteralExpression(unwrap(node.initializer)));
 
+/** Calls whose result fails when what they are given does. Others may deal with the error. */
+const PASSES_ON = new Set(['all', 'race', 'map', 'flatMap', 'then', 'finally']);
+
+/** Whether a rejection of this call goes on to the caller of the function `around` it. */
+function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string): boolean {
+  let used = false;
+  for (let node = call; idOf(node) !== around; node = node.parent) {
+    const { parent } = node;
+    if (!parent) return false;
+    if (ts.isAwaitExpression(parent) || ts.isReturnStatement(parent)) used = true;
+    if (ts.isArrowFunction(parent) && parent.body === node && !ts.isBlock(node)) used = true;
+    if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) return false;
+    if (ts.isCallExpression(parent)) {
+      const name = calleeName(parent);
+      // `load().catch(…)` or `load().then(use, handle)`, or given to a function that may handle it
+      if (name === 'catch' || (name === 'then' && parent.arguments.length > 1)) return false;
+      if (parent.expression !== node && !PASSES_ON.has(name ?? '')) return false;
+    }
+  }
+  return used;
+}
+
+/** Whether the function around this takes a `never`, as `assertNever(value: never)` does. */
+function provesUnreachable(node: TS.Node): boolean {
+  for (let current: TS.Node | undefined = node; current; current = current.parent) {
+    if (ts.isFunctionLike(current)) {
+      return current.parameters.some((parameter) => {
+        const { type } = parameter as TS.ParameterDeclaration;
+        return type?.kind === ts.SyntaxKind.NeverKeyword;
+      });
+    }
+  }
+  return false;
+}
+
 /** `{ ok: () => … }` given to a call is a list of callbacks, which are part of the function around them. */
 function isCallback(node: TS.Node): boolean {
   for (let current = node.parent; current; current = current.parent) {
@@ -233,8 +287,16 @@ export function analyzeProject(directory: string): Overview {
   const files = openProject(cwd);
 
   const errors = new Map<string, Mutable<ErrorEntry>>();
-  const functions = new Map<string, { entry: Mutable<FunctionEntry>; callees: Set<string> }>();
+  const functions = new Map<string, {
+    entry: Mutable<FunctionEntry>;
+    callees: Set<string>;
+    /** Tags of the errors it throws, rather than returns. */
+    rejects: ReadonlySet<string>;
+    /** The callees whose thrown errors leave this function. */
+    unguarded: Set<string>;
+  }>();
   const boundaries: BoundaryEntry[] = [];
+  const rawThrows: RawThrow[] = [];
   const problems: Problem[] = [];
   const literals: { tag: string; place: Place }[] = [];
 
@@ -250,7 +312,7 @@ export function analyzeProject(directory: string): Overview {
   const errorEntry = (tag: string): Mutable<ErrorEntry> => {
     let entry = errors.get(tag);
     if (!entry) {
-      entry = { tag, exposed: [], createdAt: [], handledAt: [], endsIn: [] };
+      entry = { tag, visible: false, exposed: [], createdAt: [], handledAt: [], endsIn: [], undeclaredBy: [] };
       errors.set(tag, entry);
     }
     return entry;
@@ -294,6 +356,8 @@ export function analyzeProject(directory: string): Overview {
       functions.set(id, {
         entry: { name: qualifiedName(node), ...locate(node), exported: isExported(node), errors: unique(tags).sort(), calls: [] },
         callees: new Set(),
+        rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
+        unguarded: new Set(),
       });
     }
     return undefined;
@@ -319,7 +383,10 @@ export function analyzeProject(directory: string): Overview {
       } else {
         const target = resolveFunction(node.expression, checker);
         const around = target && functionAround(node);
-        if (around && around !== target) functions.get(around)?.callees.add(target);
+        if (around && around !== target) {
+          functions.get(around)?.callees.add(target);
+          if (escapes(node, around, idOf)) functions.get(around)?.unguarded.add(target);
+        }
       }
       const [, source] = node.arguments;
       if (callee === 'isErrorTag' && source && !isText(source)) {
@@ -332,6 +399,11 @@ export function analyzeProject(directory: string): Overview {
           if (ts.isPropertyAssignment(member)) visitCreations(member.initializer, checker);
         });
         return false;
+      }
+    } else if (ts.isThrowStatement(node)) {
+      const thrown = node.expression && unwrap(node.expression);
+      if (thrown && ts.isNewExpression(thrown) && !provesUnreachable(node)) {
+        rawThrows.push({ type: thrown.expression.getText(), ...placeOf(node) });
       }
     } else if (isText(node) && !ts.isLiteralTypeNode(node.parent)) {
       // `case 'User.NotFound'`, `=== 'User.NotFound'`, `match({ 'User.NotFound': … })`, `catchTag('User.NotFound', …)`
@@ -391,10 +463,13 @@ export function analyzeProject(directory: string): Overview {
       }
       const code = literal('code');
       const status = literal('status');
+      const expose = property(definition, 'expose');
+      const isError = typeof status === 'number' && status >= 400 && status < 600;
       Object.assign(errorEntry(tag), {
         ...(typeof code === 'string' ? { code } : {}),
         ...(typeof status === 'number' ? { status } : {}),
-        exposed: keys(property(definition, 'expose')),
+        visible: isError && (status < 500 || expose !== undefined),
+        exposed: keys(expose),
         definedAt: location,
       });
     }
@@ -441,18 +516,23 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
-  for (const { entry, callees } of functions.values()) {
+  for (const { entry, callees, unguarded } of functions.values()) {
+    const passing = new Set([...unguarded].flatMap((id) => [...(functions.get(id)?.rejects ?? [])]));
     const failing = [...callees].flatMap((id) => functions.get(id)?.entry ?? []).filter((callee) => callee.errors.length > 0);
     entry.calls = unique(failing.map((callee) => callee.name));
     for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors)])) {
       if (tag === ANY_ERROR) continue;
       const error = errorEntry(tag);
-      if (!entry.errors.includes(tag) && !entry.errors.includes(ANY_ERROR)) error.endsIn.push(entry.name);
+      if (!entry.errors.includes(tag) && !entry.errors.includes(ANY_ERROR)) {
+        (passing.has(tag) ? error.undeclaredBy : error.endsIn).push(entry.name);
+      }
     }
   }
   for (const { tag, place } of literals) errors.get(tag)?.handledAt.push(place);
   for (const error of errors.values()) {
-    error.endsIn = error.endsIn.filter((name) => !error.handledAt.some((place) => place.in === name));
+    const isHandledIn = (name: string): boolean => error.handledAt.some((place) => place.in === name);
+    error.endsIn = error.endsIn.filter((name) => !isHandledIn(name));
+    error.undeclaredBy = error.undeclaredBy.filter((name) => !isHandledIn(name));
   }
 
   const defined = [...errors.values()].filter((error) => error.definedAt);
@@ -475,6 +555,7 @@ export function analyzeProject(directory: string): Overview {
       .filter((entry) => entry.errors.length > 0 || entry.calls.length > 0)
       .sort((a, b) => a.name.localeCompare(b.name)),
     boundaries: boundaries.sort((a, b) => a.name.localeCompare(b.name)),
+    rawThrows: rawThrows.sort((a, b) => a.type.localeCompare(b.type) || a.file.localeCompare(b.file) || a.line - b.line),
     problems: problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line),
   };
 }

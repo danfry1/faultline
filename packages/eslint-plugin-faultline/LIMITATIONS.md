@@ -27,6 +27,8 @@ A `throw` written directly in the try block is always seen. A function that retu
 
 With `isErrorTag`, the rule reports errors that the catch block neither tests for nor passes on. Rethrowing the error, or giving it to any function (`log(e)`), counts as passing it on.
 
+A catch block that tests for nothing may give the error to a function, such as `errorResponse(e)`. The rule trusts that function to handle it. It does not trust `console`, methods and functions named `log`, `debug`, `info`, `warn`, `error` or `trace`, `String(e)` and `JSON.stringify(e)`.
+
 ### Getter access is not a CallExpression
 
 ```ts
