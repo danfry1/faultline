@@ -59,10 +59,8 @@ jobs:
       - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.21.0
       - run: bun install --frozen-lockfile
-      # Put the lockfile-pinned npm (a root devDependency) ahead of the runner's.
-      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - run: bun run lint:deps
       - run: bun run typecheck
       - run: bun run test
@@ -103,20 +101,14 @@ jobs:
     timeout-minutes: 10
     environment: npm
     permissions:
-      contents: read
       id-token: write
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
-        with:
-          persist-credentials: false
-      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # Installs nothing: the npm that ships with Node does the publishing. 24.21.0 has
+      # npm 11.19, and staged publishing needs 11.15 or later.
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
-          node-version: 24
+          node-version: 24.21.0
           registry-url: https://registry.npmjs.org
-      # Only the lockfile-pinned npm runs in this job; no dependency scripts.
-      - run: bun install --frozen-lockfile --ignore-scripts
-      - run: echo "$PWD/node_modules/.bin" >> "$GITHUB_PATH"
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
           name: tarballs

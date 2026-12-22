@@ -15,4 +15,4 @@ jobs:
     permissions:
       security-events: write
       contents: read
-    uses: danfry1/standards/.github/workflows/codeql.yml@v1
+    uses: danfry1/standards/.github/workflows/codeql.yml@817a7613eccc5d48a76075e23371424d5e84b41b # v1

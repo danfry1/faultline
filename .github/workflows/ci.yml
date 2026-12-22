@@ -29,6 +29,21 @@ jobs:
         working-directory: packages/faultline
         run: npm pack && npx @arethetypeswrong/cli ./faultline-*.tgz --ignore-rules no-resolution
 
+  # Its own job, so a new advisory never hides the test results.
+  audit:
+    name: Audit dependencies
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v6
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2
+      # GHSA-vqpr-j7v3-hqw9 (valibot) comes from the rolldown that tsdown 0.9 pins. It
+      # only runs at build time, on this repository's own config. Drop the ignore when
+      # tsdown is upgraded.
+      - run: bun audit --audit-level=high --ignore=GHSA-vqpr-j7v3-hqw9
+
   node-compat:
     needs: quality
     runs-on: ubuntu-latest
