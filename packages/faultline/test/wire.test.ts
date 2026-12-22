@@ -1,19 +1,19 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
-  all, configureErrors, defineBoundary, defineErrors, err, fromProblemDetails, isAppError,
-  isErr, resetErrorConfig, toProblemDetails, type AppError,
+  all, configureErrors, defineBoundary, defineErrors, err, flattenErrors, fromProblemDetails, isAppError,
+  isErr, resetErrorConfig, toProblemDetails, type AppError, type StandardSchema,
 } from '../src/index';
 
 const Errors = defineErrors('Signup', {
   Taken: {
     status: 409,
     message: (d: { email: string; existingUserId: string }) => `${d.email} is taken`,
-    expose: ['email'],
+    expose: { email: 'string' },
   },
   Weak: {
     status: 422,
     message: (_: { rules: string[]; password: string }) => 'Password is too weak',
-    expose: ['rules'],
+    expose: { rules: 'string[]' },
   },
   Closed: { status: 403 },
   Hidden: { status: 404, message: (_: { secret: string }) => 'Not here' },
@@ -54,7 +54,7 @@ describe('toProblemDetails with expose', () => {
 
   test('a server error stays opaque even if a cast forces expose onto it', () => {
     const Forced = defineErrors('F', {
-      Down: { status: 503 as number, message: (d: { host: string }) => d.host, expose: ['host'] },
+      Down: { status: 503 as number, message: (d: { host: string }) => d.host, expose: { host: 'string' } },
     });
     expect(JSON.stringify(send(Forced.Down({ host: 'db.internal' })))).not.toContain('db.internal');
   });
@@ -141,5 +141,82 @@ describe('fromProblemDetails', () => {
   test('a received error can be sent on without losing its data', () => {
     const relayed = receive(receive(Errors.Taken({ email: 'a@b.c', existingUserId: '1' })));
     expect(relayed.data).toEqual({ email: 'a@b.c' });
+  });
+
+  test('the status comes from the definition, not the body', () => {
+    expect(fromProblemDetails({ code: 'SIGNUP_CLOSED', status: 200 }, Errors).status).toBe(403);
+  });
+});
+
+describe('checking received data', () => {
+  const toDate: StandardSchema<Date> = {
+    '~standard': {
+      version: 1, vendor: 'test',
+      validate: (v) => {
+        const value = new Date(String(v));
+        return Number.isNaN(value.getTime()) ? { issues: ['not a date'] } : { value };
+      },
+    },
+  };
+  const asyncSchema: StandardSchema<string> = {
+    '~standard': { version: 1, vendor: 'test', validate: async (v) => ({ value: String(v) }) },
+  };
+  // Some libraries' schemas are callable
+  const callable = Object.assign(() => false, { '~standard': { version: 1, vendor: 't', validate: (v: unknown) => ({ value: String(v) }) } }) as StandardSchema<string>;
+  const Checked = defineErrors('C', {
+    Names: {
+      status: 400,
+      message: (_: { s: string; n: number; list: number[]; opt?: string }) => 'm',
+      expose: { s: 'string', n: 'number', list: 'number[]', opt: 'string?' },
+    },
+    OneOf: { status: 400, message: (_: { sort: 'asc' | 'desc' }) => 'm', expose: { sort: ['asc', 'desc'] } },
+    Guard: { status: 400, message: (_: { p: { x: number } }) => 'm', expose: { p: (v): v is { x: number } => (v as { x: unknown }).x === 1 } },
+    When: { status: 400, message: (_: { at: Date }) => 'm', expose: { at: toDate } },
+    Async: { status: 400, message: (_: { s: string }) => 'm', expose: { s: asyncSchema } },
+    Callable: { status: 400, message: (_: { s: string }) => 'm', expose: { s: callable } },
+  });
+  const read = (code: string, data?: unknown) => fromProblemDetails({ code, detail: 'Shown', data }, Checked);
+
+  test('accepts what matches', () => {
+    expect(read('C_NAMES', { s: 'a', n: 1, list: [1, 2] }).data).toEqual({ s: 'a', n: 1, list: [1, 2] });
+    expect(read('C_NAMES', { s: '', n: 0, list: [], opt: 'x' })._tag).toBe('C.Names');
+    expect(read('C_ONE_OF', { sort: 'desc' })._tag).toBe('C.OneOf');
+    expect(read('C_GUARD', { p: { x: 1 } })._tag).toBe('C.Guard');
+    expect(read('C_CALLABLE', { s: 'a' })._tag).toBe('C.Callable');
+  });
+
+  test.each([
+    ['C_NAMES', { s: 1, n: 1, list: [] }],
+    ['C_NAMES', { s: 'a', n: null, list: [] }],
+    ['C_NAMES', { s: 'a', n: 1, list: ['1'] }],
+    ['C_NAMES', { s: 'a', n: 1, list: {} }],
+    ['C_NAMES', { s: 'a', n: 1, list: [], opt: null }],
+    ['C_NAMES', { n: 1, list: [] }],
+    ['C_NAMES', undefined],
+    ['C_NAMES', 'text'],
+    ['C_ONE_OF', { sort: 'up' }],
+    ['C_GUARD', { p: { x: 2 } }],
+    ['C_GUARD', {}], // the guard throws
+    ['C_WHEN', { at: 'never' }],
+    ['C_ASYNC', { s: 'a' }], // cannot be awaited, so not proven
+  ])('rejects %s with %p, keeping the message', (code, data) => {
+    expect(read(code, data)).toMatchObject({ _tag: 'System.Unexpected', message: 'Shown', data: { detail: expect.stringContaining('data.') } });
+  });
+
+  test('a schema restores a Date', () => {
+    const at = new Date(0);
+    const error = fromProblemDetails(send(Checked.When({ at })), Checked);
+    expect(error.data).toEqual({ at });
+  });
+});
+
+describe('flattenErrors', () => {
+  const taken = Errors.Taken({ email: 'e', existingUserId: '1' });
+  test('lists nested members, or the error itself', () => {
+    const inner = all([err(taken), err(Errors.Closed())]);
+    const outer = all([inner, err(Errors.Hidden({ secret: 's' }))]);
+    if (!isErr(outer)) throw new Error('expected err');
+    expect(flattenErrors(outer.error).map((e) => e._tag)).toEqual(['Signup.Taken', 'Signup.Closed', 'Signup.Hidden']);
+    expect(flattenErrors(taken)).toEqual([taken]);
   });
 });

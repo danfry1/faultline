@@ -47,7 +47,7 @@ describe('toProblemDetails', () => {
     null,
     Errors.NoStatus({ secret: 'hunter2' }),
     Errors.Redirect(),
-  ])('anything without a 4xx or 5xx status is an opaque 500', (thrown) => {
+  ] as unknown[])('anything without a 4xx or 5xx status is an opaque 500', (thrown) => {
     expect(toProblemDetails(thrown)).toEqual({
       type: 'about:blank',
       title: 'Internal Server Error',

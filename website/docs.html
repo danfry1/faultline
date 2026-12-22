@@ -1211,7 +1211,11 @@ function getUser(id: string): Promise<User> {
             </tr>
             <tr>
               <td><code>fromProblemDetails(body, sources)</code></td>
-              <td>Restores a typed error on the client, with the <code>data</code> fields listed in <code>expose</code></td>
+              <td>Checks a response body and restores the typed error, with the <code>data</code> fields listed in <code>expose</code></td>
+            </tr>
+            <tr>
+              <td><code>flattenErrors(error)</code></td>
+              <td>Lists the members of a combined error, or the error itself</td>
             </tr>
             <tr>
               <td><code>serializeError(error)</code></td>

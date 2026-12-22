@@ -34,10 +34,13 @@ export type {
   InferReceived,
 } from './define-error';
 
-export { SystemErrors, combinedError } from './system-errors';
+export type { FieldCheck, StandardSchema } from './expose';
+
+export { SystemErrors, combinedError, flattenErrors } from './system-errors';
 export type {
   CancelledError,
   CombinedAppError,
+  FlatError,
   TimeoutError,
   UnexpectedError,
   UnexpectedErrorData,

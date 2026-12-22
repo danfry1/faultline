@@ -26,8 +26,8 @@ const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 } });
 const CartErrors = defineErrors('Cart', { NotFound: { status: 404 }, Empty: { status: 400 } });
 const HttpErrors = defineErrors('Http', { NotFound: { status: 404 } });
 const SignupErrors = defineErrors('Signup', {
-  EmailTaken: { status: 409, message: (data: { email: string; existingUserId: string }) => data.email, expose: ['email'] },
-  WeakPassword: { status: 422, message: (data: { rules: string[] }) => data.rules.join(), expose: ['rules'] },
+  EmailTaken: { status: 409, message: (data: { email: string; existingUserId: string }) => data.email, expose: { email: 'string' } },
+  InvalidField: { status: 422, message: (data: { field: 'email' | 'password'; problem: string }) => data.problem, expose: { field: ['email', 'password'], problem: 'string' } },
 });
 type UserError = Infer<typeof UserErrors>;
 declare const db: {

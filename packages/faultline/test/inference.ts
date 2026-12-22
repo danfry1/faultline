@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, fromProblemDetails, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fromProblemDetails, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -252,11 +252,12 @@ defineBoundary({
 // === expose and fromProblemDetails ===
 interface Address { readonly city: string; readonly tags?: readonly string[] }
 interface Tree { readonly children: readonly Tree[] }
+declare const dateSchema: StandardSchema<Date>;
 const Wire = defineErrors('Wire', {
   Invalid: {
     status: 422,
     message: (d: { field: string; address: Address; attempted: string; at: Date }) => d.field,
-    expose: ['field', 'address'],
+    expose: { field: 'string', address: (v): v is Address => v !== null },
   },
   Hidden: { status: 404, message: (d: { secret: string }) => d.secret },
   Plain: { status: 401 },
@@ -280,24 +281,77 @@ export type _wire = [
 const one = fromProblemDetails({}, Wire.Invalid);
 export type _one = Expect<Equal<Exclude<(typeof one)['_tag'], `System.${string}`>, 'Wire.Invalid'>>;
 defineErrors('Ok', {
-  Recursive: { status: 400, message: (d: { tree: Tree }) => String(d), expose: ['tree'] },
-  AnyStatus: { status: 400 as number, message: (d: { id: string }) => d.id, expose: ['id'] },
+  Recursive: { status: 400, message: (d: { tree: Tree }) => String(d), expose: { tree: (v): v is Tree => v !== null } },
+  AnyStatus: { status: 400 as number, message: (d: { id: string }) => d.id, expose: { id: 'string' } },
+  Named: {
+    status: 400,
+    message: (d: { n: number; b: boolean; list: string[]; opt?: number; optList?: readonly boolean[]; sort: 'asc' | 'desc'; one: 1 | 2; when: Date; extra: string }) => String(d),
+    expose: {
+      n: 'number', b: 'boolean', list: 'string[]', opt: 'number?', optList: 'boolean[]?', sort: ['asc', 'desc'], one: [2, 1],
+      // A schema may turn the string JSON made back into a Date
+      when: dateSchema,
+    },
+  },
 });
 defineErrors('Bad', {
   // @ts-expect-error not a field of data
-  Typo: { status: 400, message: (d: { id: string }) => d.id, expose: ['idd'] },
+  Typo: { status: 400, message: (d: { id: string }) => d.id, expose: { idd: 'string' } },
   // @ts-expect-error a Date arrives as a string
-  Date: { status: 400, message: (d: { at: Date }) => String(d.at), expose: ['at'] },
+  Date: { status: 400, message: (d: { at: Date }) => String(d.at), expose: { at: (v: unknown): v is Date => true } },
   // @ts-expect-error nested values count too
-  Nested: { status: 400, message: (d: { a: { n: bigint }[] }) => String(d), expose: ['a'] },
+  Nested: { status: 400, message: (d: { a: { n: bigint }[] }) => String(d), expose: { a: (v: unknown): v is { n: bigint }[] => true } },
   // @ts-expect-error server errors never send data
-  Server: { status: 503, message: (d: { host: string }) => d.host, expose: ['host'] },
+  Server: { status: 503, message: (d: { host: string }) => d.host, expose: { host: 'string' } },
   // @ts-expect-error no status means 500
-  NoStatus: { message: (d: { host: string }) => d.host, expose: ['host'] },
+  NoStatus: { message: (d: { host: string }) => d.host, expose: { host: 'string' } },
   // @ts-expect-error there is no data
-  NoData: { status: 400, expose: ['x'] },
+  NoData: { status: 400, expose: { x: 'string' } },
+  // @ts-expect-error the check is for another type
+  Wrong: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'number' } },
+  // @ts-expect-error the client would believe any string is 'asc' | 'desc'
+  Wide: { status: 400, message: (d: { sort: 'asc' | 'desc' }) => d.sort, expose: { sort: 'string' } },
+  // @ts-expect-error the client would reject 'desc'
+  Incomplete: { status: 400, message: (d: { sort: 'asc' | 'desc' }) => d.sort, expose: { sort: ['asc'] } },
+  // @ts-expect-error the field may be absent
+  Optional: { status: 400, message: (d: { id?: string }) => String(d.id), expose: { id: 'string' } },
+  // @ts-expect-error the schema produces another type
+  Schema: { status: 400, message: (d: { id: string }) => d.id, expose: { id: dateSchema } },
 });
 // @ts-expect-error same rules for a single error
-defineError({ tag: 'Bad.One', status: 400, message: (d: { id: string }) => d.id, expose: ['x'] });
-export const single = defineError({ tag: 'Ok.One', code: 'ONE', status: 400, message: (d: { id: string }) => d.id, expose: ['id'] });
-export type _single = Expect<Equal<InferReceived<typeof single>, AppError<'Ok.One', 'ONE', Pick<{ id: string }, 'id'>>>>;
+defineError({ tag: 'Bad.One', status: 400, message: (d: { id: string }) => d.id, expose: { x: 'string' } });
+export const single = defineError({ tag: 'Ok.One', code: 'ONE', status: 400, message: (d: { id: string }) => d.id, expose: { id: 'string' } });
+export type _single = Expect<Equal<InferReceived<typeof single>, AppError<'Ok.One', 'ONE', Pick<{ id: string }, 'id'>, 400>>>;
+
+// === flattenErrors ===
+const flat = flattenErrors(received);
+export type _flat = Expect<Equal<
+  (typeof flat)[number]['_tag'],
+  'Wire.Invalid' | 'Wire.Hidden' | 'Wire.Plain' | 'System.Unexpected'
+>>;
+
+// === A forgotten status does not compile ===
+const NoStatus = defineErrors('Domain', { Banned: {}, Gone: { status: 410 } });
+export type _status = [
+  Expect<Equal<Infer<typeof NoStatus.Gone>['status'], 410 | undefined>>,
+  Expect<Equal<Infer<typeof NoStatus.Banned>['status'], undefined>>,
+];
+declare const domain: Infer<typeof NoStatus>;
+declare const combined: CombinedAppError<Infer<typeof NoStatus.Banned>>;
+declare const wide: AppError;
+declare const caught: unknown;
+// @ts-expect-error Domain.Banned has no status
+toProblemDetails(domain);
+// @ts-expect-error nor does the member of a combined error
+toProblemDetails(combined);
+// @ts-expect-error withContext keeps the type
+toProblemDetails(NoStatus.Banned().withContext({}));
+toProblemDetails(NoStatus.Gone());
+toProblemDetails(received);
+toProblemDetails(wide);
+toProblemDetails(caught);
+toProblemDetails(anything);
+// A shared helper takes AppError; every specific Result is assignable to it
+export function reply(result: Result<unknown, AppError>): number {
+  return result.match({ ok: () => 200, _: (error) => toProblemDetails(error).status });
+}
+reply(load(1));

@@ -1,16 +1,16 @@
 import type { InferReceived, ReceivedOutput } from './define-error';
 import {
   createAppError,
-  exposedKeys,
+  exposedFields,
   getFactoryMeta,
   getGroupMeta,
-  isAppError,
   serializeAppError,
 } from './error';
 import type { AppError, ErrorFactoryRuntimeMeta } from './error';
 import { fromUnknown } from './from-unknown';
-import { safeGet, setOwn } from './redaction';
-import { combinedError, SystemErrors } from './system-errors';
+import { pickFields, readFields } from './expose';
+import { safeGet } from './redaction';
+import { combinedError, flattenErrors, isCombined, SystemErrors } from './system-errors';
 import type { CombinedAppError, UnexpectedError } from './system-errors';
 
 export interface ProblemItem {
@@ -80,13 +80,6 @@ function isClientStatus(status: number): boolean {
   return status >= 400 && status < 500;
 }
 
-function isCombined(error: AppError): error is CombinedAppError {
-  if (error._tag !== 'System.Combined') return false;
-  // A deserialized error can carry anything in `data`
-  const errors = (error.data as { errors?: unknown } | null | undefined)?.errors;
-  return Array.isArray(errors) && errors.length > 0 && errors.every((entry) => isAppError(entry?.error));
-}
-
 /** The HTTP status for an error. Anything that is not a valid 4xx or 5xx is a 500. */
 function statusOf(error: AppError): number {
   if (isCombined(error)) {
@@ -101,32 +94,30 @@ function statusOf(error: AppError): number {
   return Number.isInteger(status) && status! >= 400 && status! < 600 ? status! : 500;
 }
 
-function flatten(error: AppError): readonly AppError[] {
-  return isCombined(error) ? error.data.errors.flatMap((entry) => flatten(entry.error)) : [error];
-}
-
 /** What a client may see of a 4xx error. */
 function toItem(error: AppError): ProblemItem {
-  const keys = exposedKeys(error);
+  const fields = exposedFields(error);
   // The serialized form is JSON-safe and has the configured redactions applied
-  const source = keys && serializeAppError(error).data;
+  const source = fields && serializeAppError(error).data;
   return {
     code: error.code,
     detail: error.message,
-    ...(keys && source ? { data: pick(source, keys) } : {}),
+    ...(fields && source ? { data: pickFields(source, fields) } : {}),
   };
 }
 
-function pick(source: unknown, keys: readonly string[]): Record<string, unknown> {
-  const picked: Record<string, unknown> = {};
-  if (source === null || typeof source !== 'object') return picked;
+/** The tags in `E` that were defined without a status. Unknown or untyped errors pass. */
+type TagsWithoutStatus<E> = unknown extends E
+  ? never
+  : E extends CombinedAppError<infer Member>
+    ? TagsWithoutStatus<Member>
+    : E extends { readonly _tag: infer Tag; readonly status?: infer Status }
+      ? [Status] extends [undefined] ? Tag : never
+      : never;
 
-  for (const key of keys) {
-    // Own keys only, so a missing 'constructor' does not resolve to Object.prototype
-    if (Object.prototype.hasOwnProperty.call(source, key)) setOwn(picked, key, safeGet(source, key));
-  }
-  return picked;
-}
+type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
+  ? unknown
+  : { readonly 'add a status to the definition of': TagsWithoutStatus<E> };
 
 /**
  * Converts any thrown value into a response body that is safe to send to a client.
@@ -135,6 +126,10 @@ function pick(source: unknown, keys: readonly string[]): Record<string, unknown>
  *   `data` fields their definition lists in `expose`.
  * - **Everything else**, including unknown throws and errors without a status,
  *   exposes only a status and a generic title.
+ *
+ * An error whose type shows it was defined without a `status` does not compile,
+ * so a forgotten status is not sent as a 500. In a `catch` block the type is
+ * `unknown`, and an error without a status is a 500.
  *
  * Other `data`, `context`, `cause` and stacks are never included. `error.toJSON()`
  * does include them: that form is for logs and trusted services, not clients.
@@ -148,8 +143,8 @@ function pick(source: unknown, keys: readonly string[]): Record<string, unknown>
  * });
  * ```
  */
-export function toProblemDetails(
-  thrown: unknown,
+export function toProblemDetails<E>(
+  thrown: E & RequireStatus<E>,
   options: ProblemDetailsOptions = {},
 ): ProblemDetails {
   const error = fromUnknown(thrown);
@@ -164,7 +159,7 @@ export function toProblemDetails(
     ...(instance !== undefined ? { instance } : {}),
     ...(isClientStatus(status) ? toItem(error) : {}),
     ...(isClientStatus(status) && isCombined(error)
-      ? { errors: flatten(error).map(toItem) }
+      ? { errors: flattenErrors<AppError>(error).map(toItem) }
       : {}),
   };
 }
@@ -196,13 +191,12 @@ function definitionsByCode(sources: unknown): Map<string, ErrorFactoryRuntimeMet
  * Restores a typed error from a response body made by `toProblemDetails`.
  *
  * The error has the same tag and code as on the server, and the `data` fields
- * its definition lists in `expose`. A combined error from `all()` is restored
- * with its members. Anything not recognized, including a 5xx, a proxy's HTML
- * page or a code this client does not know, becomes `System.Unexpected` with
- * the body as its cause. Never throws.
+ * its definition lists in `expose`, each one checked. A combined error from
+ * `all()` is restored with its members; use `flattenErrors` to handle both alike.
  *
- * The code is checked against your definitions. The values in `data` are
- * trusted to match them, like any other response from your own API.
+ * Anything else becomes `System.Unexpected` with the body as its cause: a 5xx,
+ * a proxy's HTML page, a code this client does not know, or a field that fails
+ * its check. Never throws.
  *
  * @example
  * ```ts
@@ -221,15 +215,14 @@ export function fromProblemDetails<
 ): ReceivedFrom<S> | CombinedAppError<ReceivedFrom<S> | UnexpectedError> | UnexpectedError;
 export function fromProblemDetails(body: unknown, sources: unknown): AppError {
   const definitions = definitionsByCode(sources);
-  const status = readField(body, 'status');
   const items = readField(body, 'errors');
 
   if (readField(body, 'code') === 'SYSTEM_COMBINED' && Array.isArray(items) && items.length > 0) {
     return combinedError(
-      items.map((item, index) => ({ index, error: restore(item, definitions, undefined) })),
+      items.map((item, index) => ({ index, error: restore(item, definitions) })),
     );
   }
-  return restore(body, definitions, status);
+  return restore(body, definitions);
 }
 
 function readField(value: unknown, key: string): unknown {
@@ -239,17 +232,16 @@ function readField(value: unknown, key: string): unknown {
 function restore(
   item: unknown,
   definitions: ReadonlyMap<string, ErrorFactoryRuntimeMeta | undefined>,
-  status: unknown,
 ): AppError {
   const code = readField(item, 'code');
   const detail = readField(item, 'detail');
   const meta = typeof code === 'string' ? definitions.get(code) : undefined;
 
-  if (!meta) {
-    const title = readField(item, 'title');
-    const message = [detail, title].find((text) => typeof text === 'string');
-    return SystemErrors.Unexpected(message === undefined ? {} : { message: message as string })
-      .withCause(item);
+  if (!meta) return unrecognized(item);
+
+  const fields = meta.expose && readFields(readField(item, 'data'), meta.expose);
+  if (fields && 'invalid' in fields) {
+    return unrecognized(item, `${meta.tag}: data.${fields.invalid} is not what its definition expects`);
   }
 
   return createAppError(
@@ -257,10 +249,21 @@ function restore(
       tag: meta.tag,
       code: meta.code,
       message: typeof detail === 'string' ? detail : meta.tag,
-      data: meta.expose ? pick(readField(item, 'data'), meta.expose) : undefined,
-      status: typeof status === 'number' ? status : meta.status,
+      data: fields?.data,
+      // From the definition, so it is what the type says
+      status: meta.status,
       expose: meta.expose,
     },
     fromProblemDetails,
   );
+}
+
+function unrecognized(item: unknown, reason?: string): AppError {
+  const message = [readField(item, 'detail'), readField(item, 'title')].find(
+    (text): text is string => typeof text === 'string',
+  );
+  return SystemErrors.Unexpected({
+    ...(message !== undefined ? { message } : {}),
+    ...(reason !== undefined ? { detail: reason } : {}),
+  }).withCause(item);
 }
