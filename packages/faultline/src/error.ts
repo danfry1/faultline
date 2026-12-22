@@ -109,7 +109,6 @@ export const APP_ERROR_SYMBOL = Symbol.for('faultline.app-error');
 const EXPOSE_SYMBOL = Symbol.for('faultline.expose');
 export const ERROR_FACTORY_META = Symbol.for('faultline.error-factory-meta');
 export const ERROR_GROUP_META = Symbol.for('faultline.error-group-meta');
-export const BOUNDARY_META = Symbol.for('faultline.boundary-meta');
 
 export interface ErrorFactoryRuntimeMeta {
   readonly tag: string;
@@ -121,12 +120,6 @@ export interface ErrorFactoryRuntimeMeta {
 export interface ErrorGroupRuntimeMeta {
   readonly namespace: string;
   readonly tags: readonly string[];
-}
-
-export interface BoundaryRuntimeMeta {
-  readonly name: string;
-  readonly fromTags: readonly string[];
-  readonly toTags: readonly string[];
 }
 
 function cloneFrame(frame: ContextFrame): ContextFrame {
@@ -446,16 +439,8 @@ export function isSerializedCause(value: unknown): value is SerializedCause {
   );
 }
 
-/** Returns factory runtime metadata (tag, code, status) from an error factory or instance, or `undefined`. */
+/** Returns the tag, code, status and exposed fields that an error factory was defined with, or `undefined`. */
 export function getFactoryMeta(value: unknown): ErrorFactoryRuntimeMeta | undefined {
-  if (isAppError(value)) {
-    return {
-      tag: value._tag,
-      code: value.code,
-      ...(value.status !== undefined ? { status: value.status } : {}),
-    };
-  }
-
   if (!value || (typeof value !== 'function' && typeof value !== 'object')) {
     return undefined;
   }
@@ -476,16 +461,4 @@ export function getGroupMeta(value: unknown): ErrorGroupRuntimeMeta | undefined 
   return (value as Record<PropertyKey, unknown>)[
     ERROR_GROUP_META
   ] as ErrorGroupRuntimeMeta | undefined;
-}
-
-/** Returns boundary runtime metadata (name, fromTags, toTags) from a boundary function, or `undefined`. */
-export function getBoundaryMeta(value: unknown): BoundaryRuntimeMeta | undefined {
-  if (!value || (typeof value !== 'function' && typeof value !== 'object')) {
-    return undefined;
-  }
-
-  // Symbol property access: unknown value confirmed as object/function above, cast to access symbol-keyed property
-  return (value as Record<PropertyKey, unknown>)[
-    BOUNDARY_META
-  ] as BoundaryRuntimeMeta | undefined;
 }

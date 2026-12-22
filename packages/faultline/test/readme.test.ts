@@ -12,6 +12,13 @@ test('the published README is the same as the repository README', async () => {
   expect(published === readme).toBe(true);
 });
 
+test('the API reference has every export', async () => {
+  const reference = await Bun.file(`${root}docs/api.md`).text();
+  for (const text of [reference, readme.slice(readme.indexOf('## API Reference'))]) {
+    expect(Object.keys(faultline).filter((name) => !new RegExp(`\\b${name}\\b`).test(text))).toEqual([]);
+  }
+});
+
 const documents: Record<string, string> = { 'README.md': readme };
 for (const name of new Bun.Glob('*.md').scanSync(`${root}docs`)) {
   documents[`docs/${name}`] = await Bun.file(`${root}docs/${name}`).text();

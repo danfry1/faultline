@@ -23,7 +23,7 @@ You can expect an initial acknowledgement within a few days. Once the issue is c
 faultline is a TypeScript error-handling library with **zero runtime dependencies** in its core package, which keeps its supply-chain surface small. Areas most relevant to security:
 
 - **Serialization / redaction** (`serializeError`, `configureErrors` redaction paths) — ensuring error payloads don't leak sensitive data. Note that `redactPaths` matches against the *serialized error structure* and a non-matching path is a silent no-op (it fails open). For sensitive keys, prefer the globstar form `**.password`, which redacts the key at any depth. Redaction works on keys and cannot remove a secret interpolated into a `message`. If you find a way correctly-configured redaction can be bypassed, that's in scope.
-- **HTTP responses** (`toProblemDetails`) — server errors and unknown throws must not expose their message, data, context, cause or stack. Client errors must expose only the `data` fields their definition lists in `expose`.
+- **What clients get** (`toErrorResponse`, `toProblemDetails`, `toClientResult`) — server errors and unknown throws must not expose their message, data, context, cause or stack. Client errors must expose only the `data` fields their definition lists in `expose`.
 - **Deserialization** of untrusted serialized errors. The envelope is validated; `data` is not, and should be treated as untrusted.
 
 ## Supply-chain hardening
