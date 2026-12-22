@@ -5,7 +5,7 @@
  */
 import {
   all, defineError, defineErrors, flattenErrors, fetchResult, fromErrorResponse, fromProblemDetails, throws, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
-  attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
+  attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
 
@@ -444,3 +444,17 @@ export type _transaction = [
 transaction(() => drizzle.transaction(async () => (cond ? err(Errors.A()) : ok(1))));
 // @ts-expect-error one forgotten path is enough
 transaction((settle) => drizzle.transaction(async () => (cond ? err(Errors.A()) : settle(ok(1)))));
+
+// A whole Result, inferred as a union of several, given to a function that is generic in it
+const several = async () => {
+  if (cond) return err(Errors.A());
+  if (!cond) return err(Errors.B({ id: '1' }));
+  return ok({ n: 1 });
+};
+declare function retry<R extends Result<unknown, AppError>>(times: number, run: () => Promise<R>): Promise<R>;
+const retried = retry(3, several);
+const serialized = serializeResult(await several());
+export type _wholeResult = [
+  Expect<Equal<typeof retried, ReturnType<typeof several>>>,
+  Expect<Equal<Extract<typeof serialized, { _type: 'ok' }>['value'], { n: number }>>,
+];

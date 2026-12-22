@@ -152,6 +152,24 @@ Read the body inside the same call, as above. `fetch` resolves as soon as the he
 
 Aborting stops the wait, not the work. Hand the signal to whatever does the work, or a cancelled call can still commit its write.
 
+## Write a helper for any Result
+
+Give the whole result one type parameter. `<T, E>` does not match a function that returns several errors without an annotation, as TypeScript then settles on one of them:
+
+```ts
+import { isErr } from 'faultline';
+import type { AppError, Result } from 'faultline';
+
+async function retry<R extends Result<unknown, AppError>>(times: number, run: () => Promise<R>): Promise<R> {
+  const result = await run();
+  return isErr(result) && times > 1 ? retry(times - 1, run) : result;
+}
+
+const user = await retry(3, () => findUser(userId)); // the type that findUser returns
+```
+
+`ResultValue<R>` and `ResultError<R>` are its value and error types.
+
 ## Chain, if you prefer
 
 ```ts
