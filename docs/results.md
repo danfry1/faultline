@@ -138,14 +138,19 @@ Whatever was thrown is kept as the error's `.cause`.
 Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
 
 ```ts
-const response = await attemptAsync(
-  (signal) => fetch(`/api/users/${id}`, { signal }),
+const user = await attemptAsync(
+  async (signal) => {
+    const response = await fetch(`/api/users/${id}`, { signal });
+    return (await response.json()) as User;
+  },
   { signal: AbortSignal.timeout(5_000) },
 );
-// Result<Response, System.Unexpected | System.Cancelled | System.Timeout>
+// Result<User, System.Unexpected | System.Cancelled | System.Timeout>
 ```
 
-Aborting stops the wait, not the work. Hand the signal to whatever does the work, as above, or a cancelled call can still commit its write.
+Read the body inside the same call, as above. `fetch` resolves as soon as the headers arrive, so a server that stalls halfway through the body times out while you read it.
+
+Aborting stops the wait, not the work. Hand the signal to whatever does the work, or a cancelled call can still commit its write.
 
 ## Chain, if you prefer
 

@@ -1,11 +1,10 @@
-import { ESLintUtils, TSESTree } from '@typescript-eslint/utils';
-import ts from 'typescript';
+import type { TSESTree } from '@typescript-eslint/utils';
+import type { Signature, Type } from '@typescript/native/sync';
 import { analyzeCatch, isRethrow } from '../utils/catch-clause';
-import { extractErrorTagsFromType, extractThrownTags } from '../utils/type-analysis';
-
-const createRule = ESLintUtils.RuleCreator(
-  (name) => `https://faultline.dev/rules/${name}`,
-);
+import { errorTags, isAny, thrownTags } from '../utils/type-analysis';
+import { createRule } from '../utils/create-rule';
+import { ts } from '../utils/compiler';
+import { getTypeServices } from '../utils/type-services';
 
 type FunctionNode =
   | TSESTree.FunctionDeclaration
@@ -18,14 +17,6 @@ function isFunction(node: TSESTree.Node): node is FunctionNode {
     node.type === 'FunctionExpression' ||
     node.type === 'ArrowFunctionExpression'
   );
-}
-
-/** Error tags in the return types of a function type's signatures. */
-function getDeclaredErrorTags(checker: ts.TypeChecker, type: ts.Type): string[] {
-  const tags = type
-    .getCallSignatures()
-    .flatMap((sig) => extractErrorTagsFromType(checker, checker.getReturnTypeOfSignature(sig)));
-  return [...new Set(tags)];
 }
 
 const nameOf = (callee: TSESTree.Node): string | undefined =>
@@ -70,28 +61,6 @@ function rejectingCalls(node: TSESTree.Node): TSESTree.CallExpression[] {
   }
 }
 
-/**
- * Gets the error tag from a throw argument if it's an AppError factory call.
- * Returns the tag string or undefined if it can't be determined.
- */
-function getThrowTag(
-  checker: ts.TypeChecker,
-  throwExpr: ts.Expression,
-): string | undefined {
-  const type = checker.getTypeAtLocation(throwExpr);
-
-  // Check if the type has a _tag property with a string literal value
-  const tagProp = type.getProperty('_tag');
-  if (!tagProp) return undefined;
-
-  const tagType = checker.getTypeOfSymbol(tagProp);
-  if (tagType.isStringLiteral()) {
-    return tagType.value;
-  }
-
-  return undefined;
-}
-
 export const throwTypeMismatch = createRule({
   name: 'throw-type-mismatch',
   meta: {
@@ -110,16 +79,10 @@ export const throwTypeMismatch = createRule({
     },
     schema: [],
   },
-  defaultOptions: [],
   create(context) {
-    let services: ReturnType<typeof ESLintUtils.getParserServices>;
-    let checker: ts.TypeChecker;
-    try {
-      services = ESLintUtils.getParserServices(context);
-      checker = services.program!.getTypeChecker();
-    } catch {
-      return {};
-    }
+    const services = getTypeServices(context);
+    if (!services) return {};
+    const { checker, toTs } = services;
 
     /** The error tags the function around `node` declares, if it declares any. */
     function getEnclosingFunctionErrorTags(node: TSESTree.Node): string[] | undefined {
@@ -127,20 +90,20 @@ export const throwTypeMismatch = createRule({
       while (current && !isFunction(current)) current = current.parent;
       if (!current) return undefined;
 
-      const fn = services.esTreeNodeToTSNodeMap.get(current);
+      const fn = toTs(current);
       const { parent } = current;
-      const types: (ts.Type | undefined)[] = [];
+      const types: (Type | undefined)[] = [];
 
       // throws(Errors, async () => …) declares them on what it returns
       if (parent?.type === 'CallExpression' && nameOf(parent.callee) === 'throws') {
-        types.push(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(parent)));
+        types.push(checker.getTypeAtLocation(toTs(parent)));
       }
       // The type expected here, e.g. of a variable or a class property
-      if (ts.isExpression(fn)) types.push(checker.getContextualType(fn));
+      if (ts.isArrowFunction(fn) || ts.isFunctionExpression(fn)) types.push(checker.getContextualType(fn));
       types.push(checker.getTypeAtLocation(fn));
 
       return types
-        .map((type) => (type ? getDeclaredErrorTags(checker, type) : []))
+        .map((type) => (type ? thrownTags(checker, type.getCallSignatures()) : []))
         .find((tags) => tags.length > 0);
     }
 
@@ -151,10 +114,9 @@ export const throwTypeMismatch = createRule({
         const { parent } = child;
         if (parent.type === 'TryStatement' && parent.block === child && parent.handler) {
           const { rethrows, testedTags } = analyzeCatch(
-            parent.handler,
+            { node: parent.handler, param: parent.handler.param, body: parent.handler.body },
             context.sourceCode.visitorKeys,
-            checker,
-            (n) => services.esTreeNodeToTSNodeMap.get(n),
+            { checker, toTs },
           );
           if (!rethrows || testedTags.has(tag)) return true;
         }
@@ -164,14 +126,10 @@ export const throwTypeMismatch = createRule({
     }
 
     /** The overload being called, or every overload if an `any` argument could match them all. */
-    function calledSignatures(call: ts.CallExpression): readonly ts.Signature[] {
-      const isAny = (arg: ts.Expression): boolean =>
-        (checker.getTypeAtLocation(arg).flags & ts.TypeFlags.Any) !== 0;
-      if (call.arguments.some(isAny)) {
-        return checker.getTypeAtLocation(call.expression).getCallSignatures();
-      }
-      const signature = checker.getResolvedSignature(call);
-      return signature ? [signature] : [];
+    function calledSignatures(call: TSESTree.CallExpression): readonly Signature[] {
+      return call.arguments.some((arg) => arg.type !== 'SpreadElement' && isAny(checker.getTypeAtLocation(toTs(arg))))
+        ? checker.getTypeAtLocation(toTs(call.callee)).getCallSignatures()
+        : [checker.getResolvedSignature(toTs(call))];
     }
 
     /** `at` is where the error surfaces, or `undefined` if no catch in this function can see it. */
@@ -179,13 +137,9 @@ export const throwTypeMismatch = createRule({
       const declaredTags = getEnclosingFunctionErrorTags(call);
       if (!declaredTags) return;
 
-      const undeclaredTags = [
-        ...new Set(
-          calledSignatures(services.esTreeNodeToTSNodeMap.get(call)).flatMap((signature) =>
-            extractThrownTags(checker, checker.getReturnTypeOfSignature(signature)),
-          ),
-        ),
-      ].filter((tag) => !declaredTags.includes(tag) && !(at && isCaught(at, tag)));
+      const undeclaredTags = thrownTags(checker, calledSignatures(call)).filter(
+        (tag) => !declaredTags.includes(tag) && !(at && isCaught(at, tag)),
+      );
 
       if (undeclaredTags.length > 0) {
         context.report({
@@ -207,21 +161,15 @@ export const throwTypeMismatch = createRule({
         const declaredTags = getEnclosingFunctionErrorTags(node);
         if (!declaredTags || declaredTags.length === 0) return;
 
-        // Get the tag of the thrown expression
-        const tsThrowExpr = services.esTreeNodeToTSNodeMap.get(node.argument);
-        if (!tsThrowExpr) return;
-        const thrownTag = getThrowTag(checker, tsThrowExpr as ts.Expression);
+        const thrown = errorTags(checker, checker.getTypeAtLocation(toTs(node.argument)));
 
-        if (thrownTag) {
-          // Known tag — check if it matches declared tags
-          if (!declaredTags.includes(thrownTag) && !isCaught(node, thrownTag)) {
+        if (thrown.length > 0) {
+          const undeclared = thrown.filter((tag) => !declaredTags.includes(tag) && !isCaught(node, tag));
+          if (undeclared.length > 0) {
             context.report({
               node: node.argument,
               messageId: 'mismatch',
-              data: {
-                thrownTag,
-                declaredTags: declaredTags.join(', '),
-              },
+              data: { thrownTag: undeclared.join(', '), declaredTags: declaredTags.join(', ') },
             });
           }
         } else {

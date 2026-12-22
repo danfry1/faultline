@@ -74,7 +74,7 @@ With faultline each layer reads the one definition:
 | HTTP | An [RFC 9457 response](#http-responses) with nothing internal in it |
 | Client | The [same typed error](#typed-errors-in-the-client), checked on arrival |
 | Logs | [JSON that never throws](#serialization), with context, causes and redaction |
-| Compiler and linter | [A failed check](#eslint-plugin) when a new error is not handled |
+| Compiler and linter | [A failed check](#lint-rules) when a new error is not handled |
 
 You can adopt one layer at a time, and keep `throw` and `catch` for as long as you like.
 
@@ -156,15 +156,17 @@ async function getUser(id: string): Promise<User> {
 }
 ```
 
-**Enable the ESLint plugin:**
+**Turn on the lint rules** in [Oxlint](https://oxc.rs) ([ESLint works too](https://github.com/danfry1/faultline/blob/main/docs/linting.md#eslint)):
 
 ```js
-// eslint.config.js
+// oxlint.config.ts
 import faultline from 'eslint-plugin-faultline';
+import { defineConfig } from 'oxlint';
 
-export default [
-  faultline.configs.recommended,
-];
+export default defineConfig({
+  jsPlugins: ['eslint-plugin-faultline'],
+  rules: { ...faultline.configs.recommended.rules },
+});
 ```
 
 Now the linter warns whenever you `throw new Error(...)` instead of using a typed factory. That's it. Your errors now have consistent tags, codes, status values, typed data, and structured serialization. Every error is a real `Error` instance with full stack traces.
@@ -205,16 +207,16 @@ If all you need is an HTTP response, [`toProblemDetails`](#http-responses) does 
 **What you get at Stage 1:**
 - Every error has a tag, code, status, and typed data
 - `isErrorTag` and `narrowError` give you typed catch blocks
-- The ESLint plugin catches `throw new Error(...)` and nudges you toward factories
+- The linter catches `throw new Error(...)` and nudges you toward factories
 - Structured serialization works out of the box (`error.toJSON()`)
 - Zero changes to your existing async/await, try/catch patterns
 
 ### Stage 2: Typed catch blocks
 
-When you're ready, turn up the ESLint rules:
+When you're ready, turn up the lint rules:
 
 ```js
-faultline.configs.strict
+rules: { ...faultline.configs.strict.rules }
 ```
 
 Then list what an async function throws. Arguments and return type are inferred, and it runs unchanged:
@@ -329,10 +331,10 @@ const result = all([
 // Err → System.Combined containing ALL validation errors
 ```
 
-Enable the strictest ESLint config when you're here:
+Turn on the strictest preset when you're here:
 
 ```js
-faultline.configs.all
+rules: { ...faultline.configs.all.rules }
 ```
 
 This errors on any raw `throw` and any uncovered catch — pushing you toward Result types for all error handling.
@@ -385,14 +387,19 @@ Whatever was thrown is kept as the error's `.cause`.
 Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
 
 ```ts
-const response = await attemptAsync(
-  (signal) => fetch(`/api/users/${id}`, { signal }),
+const user = await attemptAsync(
+  async (signal) => {
+    const response = await fetch(`/api/users/${id}`, { signal });
+    return (await response.json()) as User;
+  },
   { signal: AbortSignal.timeout(5_000) },
 );
-// Result<Response, System.Unexpected | System.Cancelled | System.Timeout>
+// Result<User, System.Unexpected | System.Cancelled | System.Timeout>
 ```
 
-Aborting stops the wait, not the work. Hand the signal to whatever does the work, as above, or a cancelled call can still commit its write.
+Read the body inside the same call, as above. `fetch` resolves as soon as the headers arrive, so a server that stalls halfway through the body times out while you read it.
+
+Aborting stops the wait, not the work. Hand the signal to whatever does the work, or a cancelled call can still commit its write.
 
 ### Several Steps
 
@@ -651,9 +658,9 @@ Stacks are captured in every environment. Creating an error costs a few microsec
 
 ## Ecosystem
 
-### ESLint Plugin
+### Lint rules
 
-Three preset configs matching the adoption stages:
+`eslint-plugin-faultline` runs in Oxlint and ESLint. It has three presets, matching the adoption stages:
 
 | Config | Stage | Behavior |
 |---|---|---|
@@ -675,17 +682,23 @@ Three preset configs matching the adoption stages:
 ### CLI
 
 ```bash
-npx faultline <command> [path] [--json]
+npx faultline                       # the whole project, in the terminal
+npx faultline --html errors.html    # the same as a page, with a diagram per error
+npx faultline check                 # problems only; fails CI if there are errors
 ```
 
-The CLI ships with the `faultline` package and statically analyzes your project with the TypeScript compiler, so it needs `typescript` installed in the project (an optional peer dependency; the library itself does not use it).
+```
+Booking errors.ts
+  SoldOut  409  clients see seatsLeft
+    created  openStore.hold (store.ts:29)
+    reaches  openStore.reserve, book, createBooking
+    handled  submit (client.ts:22)
+    ends in  serve
+```
 
-| Command | Description |
-|---|---|
-| `catalog` | List all error definitions in the project |
-| `graph` | Visualize boundary mappings between error groups |
-| `lint` | Detect raw throws and transport leaks |
-| `doctor` | Diagnose duplicate tags, missing boundary cases, and more |
+It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+The command comes with the `faultline` package. It and the lint rules need TypeScript 7.1 or later in the project; the library works with TypeScript 5 and later.
 
 ### VS Code Extension (experimental)
 

@@ -10,6 +10,7 @@ import type { AppError, ErrorFactoryRuntimeMeta } from './error';
 import { fromUnknown } from './from-unknown';
 import { pickFields, readFields } from './expose';
 import { safeGet } from './redaction';
+import type { NotResult } from './result';
 import { combinedError, flattenErrors, isCombined, SystemErrors } from './system-errors';
 import type { CombinedAppError, UnexpectedError } from './system-errors';
 
@@ -144,10 +145,10 @@ type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
  * ```
  */
 export function toProblemDetails<E>(
-  thrown: E & RequireStatus<E>,
+  thrown: E & RequireStatus<E> & NotResult<E>,
   options: ProblemDetailsOptions = {},
 ): ProblemDetails {
-  const error = fromUnknown(thrown);
+  const error = fromUnknown(thrown as unknown);
   const status = statusOf(error);
   const { type = 'about:blank', instance } = options;
 

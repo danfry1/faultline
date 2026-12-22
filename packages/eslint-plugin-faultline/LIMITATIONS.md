@@ -1,4 +1,4 @@
-# ESLint Plugin: Known Limitations
+# Lint rules: known limitations
 
 The `eslint-plugin-faultline` rules use type-aware analysis. Some patterns are inherently difficult or impossible to analyze statically. This document captures what the rules currently miss, so adopters know where to apply manual review.
 
@@ -71,7 +71,7 @@ The rule reports `throw <identifier>` when the surrounding function declares a T
 
 ## Performance
 
-Type-aware rules require a full TypeScript program. Very large codebases or deeply generic patterns may slow lint runs. If you see runs > 30s on a single file, consider scoping the plugin to specific directories via your ESLint `files` globs.
+The rules open each TypeScript project once per run. A file that no `tsconfig.json` includes is checked with the options of the nearest one, which costs a little for every folder of such files.
 
 ## Out of scope
 

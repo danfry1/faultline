@@ -73,7 +73,23 @@ const serialized = serializeError(error);
 JSON.stringify(serialized); // safe — handles circular refs, BigInt, Symbol, etc.
 ```
 
-`deserializeError(JSON.parse(text))` restores the error. This format includes everything, so use it between services you trust, and [`toProblemDetails`](./server-and-client.md#send-a-response) for clients.
+The input may not be an error at all, so `deserializeError` returns a `Result`:
+
+```ts
+import { deserializeError, narrowError } from 'faultline';
+
+const restored = deserializeError(JSON.parse(raw));
+if (restored._type === 'ok') {
+  const error = narrowError(restored.value, [UserErrors, PaymentErrors]);
+  if (error._tag === 'User.NotFound') console.log(error.data.userId);
+}
+```
+
+Only the envelope is checked. `data` is whatever the sender put there, so after a deploy that changes an error, old messages in a queue still have the old shape.
+
+To store a whole outcome, use `serializeResult` and `deserializeResult`. Use them for worker threads as well: `postMessage` and `structuredClone` copy an error without its tag and data.
+
+This format includes everything, so use it between services you trust, and [`toProblemDetails`](./server-and-client.md#send-a-response) for clients.
 
 ## System errors
 

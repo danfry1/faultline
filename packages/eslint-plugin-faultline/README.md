@@ -1,39 +1,39 @@
 # eslint-plugin-faultline
 
-Type-aware ESLint rules for [faultline](https://github.com/danfry1/faultline) — typed errors for TypeScript, from the database to the browser.
+Type-aware lint rules for [Oxlint](https://oxc.rs) and ESLint, for [faultline](https://github.com/danfry1/faultline) — typed errors for TypeScript, from the database to the browser.
 
 The plugin is Stage 2 of faultline's adoption path: once your errors are typed factories, these rules tell you when a `catch` block misses an error type, when a `throw` drifts from a function's declared error union, or when a raw `new Error()` should be a typed factory.
 
 ## Install
 
 ```bash
-npm install -D eslint-plugin-faultline
+npm install -D eslint-plugin-faultline oxlint typescript@7
 ```
-
-The rules are **type-aware**, so they require `@typescript-eslint/parser` with type information enabled.
-
-```bash
-npm install -D @typescript-eslint/parser typescript-eslint
-```
-
-## Setup (flat config)
 
 ```js
-// eslint.config.js
-import tseslint from 'typescript-eslint';
+// oxlint.config.ts
 import faultline from 'eslint-plugin-faultline';
+import { defineConfig } from 'oxlint';
 
-export default tseslint.config({
-  files: ['**/*.ts', '**/*.tsx'],
-  languageOptions: {
-    parserOptions: {
-      projectService: true, // type-aware linting
-    },
-  },
-  // Pick one preset (see below)
-  ...faultline.configs.strict,
+export default defineConfig({
+  jsPlugins: ['eslint-plugin-faultline'],
+  rules: { ...faultline.configs.recommended.rules },
 });
 ```
+
+In `.oxlintrc.json`, list the rules instead:
+
+```json
+{
+  "jsPlugins": ["eslint-plugin-faultline"],
+  "rules": {
+    "faultline/no-unused-result": "error",
+    "faultline/no-raw-throw": ["warn", { "allowAppErrors": true }]
+  }
+}
+```
+
+The rules read types with TypeScript 7.1 or later, which the plugin runs itself, because Oxlint gives plugins no type information. JavaScript plugins are in alpha in Oxlint. For ESLint, see [the documentation](https://danfry1.github.io/faultline/docs/linting.html#eslint).
 
 ## Presets
 
@@ -45,24 +45,7 @@ Faultline is adopted in stages — the presets mirror that path. Start with `rec
 | `strict` | 2 — handle errors in catches | `error` | `warn` | `warn` | `error` |
 | `all` | 3 — Result types everywhere | `error` | `error` (no throws) | `error` | `error` |
 
-Apply a preset by spreading it into your config (`...faultline.configs.strict`), or wire rules individually:
-
-```js
-import faultline from 'eslint-plugin-faultline';
-
-export default [
-  {
-    files: ['**/*.ts'],
-    plugins: { faultline },
-    rules: {
-      'faultline/no-unused-result': 'error',
-      'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
-      'faultline/uncovered-catch': 'warn',
-      'faultline/throw-type-mismatch': 'error',
-    },
-  },
-];
-```
+In ESLint, spread the whole preset (`...faultline.configs.strict`). In Oxlint, spread its `rules`.
 
 ## Rules
 

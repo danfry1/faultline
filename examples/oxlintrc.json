@@ -1,0 +1,19 @@
+{
+  "jsPlugins": [
+    "../packages/eslint-plugin-faultline/dist/index.js"
+  ],
+  "categories": {
+    "correctness": "off"
+  },
+  "rules": {
+    "faultline/no-unused-result": "error",
+    "faultline/no-raw-throw": [
+      "warn",
+      {
+        "allowAppErrors": true
+      }
+    ],
+    "faultline/uncovered-catch": "error",
+    "faultline/throw-type-mismatch": "error"
+  }
+}

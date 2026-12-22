@@ -125,7 +125,7 @@
         <div class="path-card">
           <div class="path-badge">Keep your code</div>
           <h3>Throw &amp; catch</h3>
-          <p class="path-desc">Define typed errors and throw them as you do now. The ESLint plugin checks your catch blocks.</p>
+          <p class="path-desc">Define typed errors and throw them as you do now. The linter checks your catch blocks.</p>
 
           <div class="code-block"><pre tabindex="0"><code>throw UserErrors.NotFound({ userId: id });
 
@@ -136,8 +136,8 @@ if (isErrorTag(e, UserErrors.NotFound)) {
 }</code></pre></div>
 
           <ul class="path-features">
-            <li>ESLint warns on <code>throw new Error()</code></li>
-            <li>ESLint flags incomplete catch blocks</li>
+            <li>The linter warns on <code>throw new Error()</code></li>
+            <li>The linter flags incomplete catch blocks</li>
             <li>Structured logs from <code>.toJSON()</code></li>
             <li>Works alongside your existing error classes</li>
           </ul>
@@ -176,12 +176,12 @@ result.match({
     </div>
   </section>
 
-  <!-- ── What the ESLint plugin catches ───────────────────── -->
+  <!-- ── What the linter catches ───────────────────── -->
 
   <section class="section">
     <div class="container">
       <h2 class="walkthrough-heading">The linter covers what the compiler cannot</h2>
-      <p class="section-sub">TypeScript does not check what a function throws. List its errors with <code>throws</code> and the ESLint plugin does.</p>
+      <p class="section-sub">TypeScript does not check what a function throws. List its errors with <code>throws</code> and the Oxlint and ESLint plugin does.</p>
 
       <div class="lint-scenarios">
 

@@ -4,30 +4,50 @@ import { noUnusedResult } from './rules/no-unused-result';
 import { throwTypeMismatch } from './rules/throw-type-mismatch';
 import { version } from '../package.json';
 
+type RuleName = 'uncovered-catch' | 'no-raw-throw' | 'no-unused-result' | 'throw-type-mismatch';
+type Severity = 'off' | 'warn' | 'error';
+
+/** The parts of a rule that ESLint and Oxlint agree on, so that the types of neither are needed. */
+interface Rule {
+  readonly meta: {
+    readonly type: 'problem' | 'suggestion';
+    readonly docs: { readonly description: string; readonly url: string };
+    readonly messages: Record<string, string>;
+    readonly schema: object[];
+  };
+  create(context: object): Record<string, (node: unknown) => void>;
+}
+
+interface Preset {
+  plugins: { faultline: { rules: Record<RuleName, Rule> } };
+  rules: Record<`faultline/${RuleName}`, Severity | [Severity, { allowAppErrors: boolean }]>;
+}
+
+interface Plugin {
+  meta: { name: string; version: string };
+  rules: Record<RuleName, Rule>;
+  configs: Record<'recommended' | 'strict' | 'all', Preset>;
+}
+
 const rules = {
   'uncovered-catch': uncoveredCatch,
   'no-raw-throw': noRawThrow,
   'no-unused-result': noUnusedResult,
   'throw-type-mismatch': throwTypeMismatch,
-};
+} as unknown as Record<RuleName, Rule>;
 
 /**
- * ESLint plugin for faultline typed error handling.
+ * Lint rules for faultline, for Oxlint and ESLint.
  *
- * Three preset configs for incremental adoption:
+ * Three presets for incremental adoption, which all report ignored Results:
  *
- * Every preset reports ignored Results.
+ * - **recommended**: use typed error factories instead of `new Error()`.
+ * - **strict**: also handle the errors in catch blocks, and declare the ones thrown.
+ * - **all**: use Results everywhere, and never throw.
  *
- * - **recommended** — Stage 1: Replace `new Error()` with typed error factories.
- *   Allows `throw AppError`, warns on `throw new Error()`.
- *
- * - **strict** — Stage 2: Handle errors in catch blocks.
- *   Warns on `throw new Error()`, enforces typed catches, catches throw/type drift.
- *
- * - **all** — Stage 3: Use Result types everywhere.
- *   Errors on ALL throws (use attempt/Result instead) and untyped catches.
+ * ESLint takes a whole preset. Oxlint takes its `rules`.
  */
-const plugin = {
+const plugin: Plugin = {
   meta: {
     name: 'eslint-plugin-faultline',
     version,
@@ -65,6 +85,6 @@ const plugin = {
       },
     },
   },
-} as const;
+};
 
 export default plugin;

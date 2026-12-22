@@ -3,6 +3,7 @@ import { isAppError, getGroupMeta, getFactoryMeta } from './error';
 import { wrapAsUnexpected } from './from-unknown';
 import type { Infer } from './define-error';
 import { ErrorOutput } from './define-error';
+import type { NotResult } from './result';
 import type { UnexpectedError } from './system-errors';
 
 /**
@@ -102,8 +103,8 @@ function getTagsForSource(source: object): ReadonlySet<string> {
  * provided groups, it is returned with its specific type. Otherwise it is
  * wrapped as a `System.Unexpected` error with the original as cause.
  */
-export function narrowError<S extends ErrorSource>(
-  thrown: unknown,
+export function narrowError<S extends ErrorSource, T = unknown>(
+  thrown: T & NotResult<T>,
   sources: S,
 ): InferErrors<S> | UnexpectedError {
   const validTags = new Set<string>();

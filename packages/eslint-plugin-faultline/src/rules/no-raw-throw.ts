@@ -1,12 +1,8 @@
-import { ESLintUtils } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
 import { isRethrow } from '../utils/catch-clause';
+import { createRule } from '../utils/create-rule';
 
-const createRule = ESLintUtils.RuleCreator(
-  (name) => `https://faultline.dev/rules/${name}`,
-);
-
-type Options = [{ allowAppErrors?: boolean }];
+type Options = [{ allowAppErrors?: boolean }?];
 
 /**
  * Checks if a throw argument looks like an AppError factory call.
@@ -39,7 +35,7 @@ function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
   return false;
 }
 
-export const noRawThrow = createRule<Options, 'noRawThrow' | 'noRawThrowUseFactory'>({
+export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Options>({
   name: 'no-raw-throw',
   meta: {
     type: 'suggestion',
@@ -68,8 +64,9 @@ export const noRawThrow = createRule<Options, 'noRawThrow' | 'noRawThrowUseFacto
       },
     ],
   },
-  defaultOptions: [{ allowAppErrors: false }],
-  create(context, [options]) {
+  create(context) {
+    const allowAppErrors = context.options[0]?.allowAppErrors ?? false;
+
     return {
       ThrowStatement(node) {
         const argument = node.argument;
@@ -77,14 +74,14 @@ export const noRawThrow = createRule<Options, 'noRawThrow' | 'noRawThrowUseFacto
         // `throw e` passes on an error that someone else threw
         if (isRethrow(node)) return;
 
-        if (options.allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
+        if (allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
           // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode
           return;
         }
 
         context.report({
           node,
-          messageId: options.allowAppErrors ? 'noRawThrowUseFactory' : 'noRawThrow',
+          messageId: allowAppErrors ? 'noRawThrowUseFactory' : 'noRawThrow',
         });
       },
     };
