@@ -5,10 +5,17 @@ import { err, ok } from './result';
 import type { Result } from './result';
 import { abortError } from './system-errors';
 import type { CancelledError, TimeoutError, UnexpectedError } from './system-errors';
+import { isOneOf } from './typed-promise';
+import type { ErrorSource, InferErrors } from './typed-promise';
 
-export interface AttemptOptions<M extends AppError | undefined = undefined> {
+export interface AttemptOptions<
+  M extends AppError | undefined = undefined,
+  E extends ErrorSource | undefined = undefined,
+> {
+  /** Your errors that the function throws. They are kept as they are. */
+  readonly errors?: E;
   /**
-   * Turns what was thrown into one of your errors. Return `undefined` for
+   * Turns anything else that was thrown into one of your errors. Return `undefined` for
    * anything you don't recognize, and it becomes `System.Unexpected`.
    *
    * What was thrown is attached as the cause, unless the error already has one.
@@ -19,13 +26,17 @@ export interface AttemptOptions<M extends AppError | undefined = undefined> {
 export interface AttemptAsyncOptions<
   M extends AppError | undefined = undefined,
   S extends AbortSignal | undefined = undefined,
-> extends AttemptOptions<M> {
+  E extends ErrorSource | undefined = undefined,
+> extends AttemptOptions<M, E> {
   /** Stops waiting when aborted, with `System.Timeout` or `System.Cancelled`. */
   readonly signal?: S;
 }
 
 /** The mapped error, plus `System.Unexpected` if the mapper may decline (or there is none). */
 type Mapped<M> = Exclude<M, undefined> | (undefined extends M ? UnexpectedError : never);
+
+/** The errors named in `errors`. */
+type Kept<E> = E extends ErrorSource ? Extract<InferErrors<E>, AppError> : never;
 
 /** Aborting is only a possible outcome when a signal is passed. */
 type Aborted<S> = [S] extends [undefined] ? never : CancelledError | TimeoutError;
@@ -35,8 +46,10 @@ type NotPromise<T> = 0 extends 1 & T ? unknown : T extends PromiseLike<unknown> 
 
 function toError(
   thrown: unknown,
-  mapUnknown: ((thrown: unknown) => AppError | undefined) | undefined,
+  { errors, mapUnknown }: AttemptOptions<AppError | undefined, ErrorSource | undefined>,
 ): AppError {
+  if (errors && isOneOf(thrown, errors)) return thrown;
+
   const mapped = mapUnknown?.(thrown);
   if (!mapped) return wrapAsUnexpected(thrown);
 
@@ -59,23 +72,29 @@ function toError(
  * // Result<Config, Config.Invalid>
  * ```
  */
-export function attempt<T, M extends AppError | undefined = undefined>(
+export function attempt<
+  T,
+  M extends AppError | undefined = undefined,
+  const E extends ErrorSource | undefined = undefined,
+>(
   fn: () => T & NotPromise<T>,
-  options?: AttemptOptions<M>,
-): Result<T, Mapped<M>>;
+  options?: AttemptOptions<M, E>,
+): Result<T, Kept<E> | Mapped<M>>;
 export function attempt(
   fn: () => unknown,
-  options: AttemptOptions<AppError | undefined> = {},
+  options: AttemptOptions<AppError | undefined, ErrorSource | undefined> = {},
 ): Result<unknown, AppError> {
   try {
     return ok(fn());
   } catch (thrown) {
-    return err(toError(thrown, options.mapUnknown));
+    return err(toError(thrown, options));
   }
 }
 
 /**
  * Runs an async function and captures what it throws or rejects with as a typed error.
+ *
+ * An error of yours becomes `System.Unexpected` as well, unless `errors` names it.
  *
  * Pass a `signal` to stop waiting when it aborts. The result is then
  * `System.Timeout` if the signal came from `AbortSignal.timeout()`, otherwise
@@ -86,6 +105,9 @@ export function attempt(
  *
  * @example
  * ```ts
+ * const user = await attemptAsync(() => getUser(id), { errors: UserErrors });
+ * // Result<User, User.NotFound | System.Unexpected>
+ *
  * const user = await attemptAsync(
  *   (signal) => fetch(url, { signal }).then((res) => res.json() as Promise<User>),
  *   { signal: AbortSignal.timeout(5_000) },
@@ -97,15 +119,16 @@ export function attemptAsync<
   T,
   M extends AppError | undefined = undefined,
   S extends AbortSignal | undefined = undefined,
+  const E extends ErrorSource | undefined = undefined,
 >(
   fn: (signal: S) => PromiseLike<T>,
-  options?: AttemptAsyncOptions<M, S>,
-): Promise<Result<T, Mapped<M> | Aborted<S>>>;
+  options?: AttemptAsyncOptions<M, S, E>,
+): Promise<Result<T, Kept<E> | Mapped<M> | Aborted<S>>>;
 export async function attemptAsync(
   fn: (signal: AbortSignal | undefined) => PromiseLike<unknown>,
-  options: AttemptAsyncOptions<AppError | undefined, AbortSignal | undefined> = {},
+  options: AttemptAsyncOptions<AppError | undefined, AbortSignal | undefined, ErrorSource | undefined> = {},
 ): Promise<Result<unknown, AppError>> {
-  const { signal, mapUnknown } = options;
+  const { signal } = options;
 
   // Don't start work the caller has already given up on
   if (signal?.aborted) return err(abortError(signal.reason));
@@ -124,7 +147,7 @@ export async function attemptAsync(
 
     return ok(await Promise.race([fn(signal), aborted]));
   } catch (thrown) {
-    return err(causedByAbort(signal, thrown) ? abortError(signal?.reason) : toError(thrown, mapUnknown));
+    return err(causedByAbort(signal, thrown) ? abortError(signal?.reason) : toError(thrown, options));
   } finally {
     stopListening();
   }

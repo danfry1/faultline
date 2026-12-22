@@ -25,6 +25,36 @@ describe('attempt', () => {
   });
 });
 
+describe('errors', () => {
+  const Other = defineErrors('Other', { Failed: { status: 409 }, Lost: {} });
+  const down = Errors.Down();
+
+  test('are kept as they are, and nothing else is', async () => {
+    for (const errors of [Errors, Errors.Down, [Other, Errors.Down]]) {
+      expect(errorOf(attempt(() => { throw down; }, { errors }))).toBe(down);
+      expect(errorOf(await attemptAsync(() => Promise.reject(down), { errors }))).toBe(down);
+    }
+    for (const errors of [undefined, [], Other, Other.Lost]) {
+      expect(errorOf(await attemptAsync(() => Promise.reject(down), { errors }))).toMatchObject({ _tag: 'System.Unexpected', cause: down });
+    }
+    // Only an error of this library, not one that looks like it
+    expect(errorOf(attempt(() => { throw { _tag: 'Network.Down' }; }, { errors: Errors }))._tag).toBe('System.Unexpected');
+  });
+
+  test('mapUnknown gets the rest', async () => {
+    const seen: unknown[] = [];
+    const options = { errors: Errors, mapUnknown: (thrown: unknown) => { seen.push(thrown); return Other.Failed(); } };
+    expect(errorOf(await attemptAsync(() => Promise.reject(down), options))).toBe(down);
+    expect(errorOf(await attemptAsync(() => Promise.reject('gone'), options))).toMatchObject({ _tag: 'Other.Failed', cause: 'gone' });
+    expect(seen).toEqual(['gone']);
+  });
+
+  test('do not hide that the signal was aborted', async () => {
+    const signal = AbortSignal.abort('stop');
+    expect(errorOf(await attemptAsync(() => Promise.reject(down), { errors: Errors, signal }))._tag).toBe('System.Cancelled');
+  });
+});
+
 describe('attemptAsync', () => {
   test('wraps the value, a rejection, and a synchronous throw', async () => {
     expect(await attemptAsync(async () => 'value')).toMatchObject({ _type: 'ok', value: 'value' });

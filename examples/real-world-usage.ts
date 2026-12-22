@@ -14,7 +14,6 @@ import {
   defineBoundary,
   all,
   gen,
-  isErrorTag,
   serializeError,
   configureErrors,
   type Result,
@@ -316,7 +315,7 @@ function fetchUserFromApi(userId: string) {
     {
       signal: AbortSignal.timeout(5_000),
       // Keep the failure we expect; anything else becomes System.Unexpected
-      mapUnknown: (thrown) => (isErrorTag(thrown, UserErrors.NotFound) ? thrown : undefined),
+      errors: UserErrors.NotFound,
     },
   );
   // Returns: Promise<Result<User, User.NotFound | System.Unexpected | System.Timeout | System.Cancelled>>

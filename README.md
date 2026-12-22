@@ -387,6 +387,13 @@ const user = await attemptAsync(() => db.users.create({ email }), {
 
 Whatever was thrown is kept as the error's `.cause`.
 
+If the code throws your own errors, name them in `errors` to keep them. Any that you leave out becomes `System.Unexpected`:
+
+```ts
+const user = await attemptAsync(() => loadUser(id), { errors: UserErrors.NotFound });
+// Result<User, User.NotFound | System.Unexpected>
+```
+
 Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
 
 ```ts
@@ -782,8 +789,8 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 
 | Export | Description |
 |---|---|
-| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result`. `errors` names yours to keep |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `throws(errors, fn)` | Declare which errors an async function throws |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |

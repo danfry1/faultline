@@ -48,8 +48,8 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 
 | Export | Description |
 |---|---|
-| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result`. `errors` names yours to keep |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `throws(errors, fn)` | Declare which errors an async function throws |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |

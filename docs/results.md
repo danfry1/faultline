@@ -135,6 +135,13 @@ const user = await attemptAsync(() => db.users.create({ email }), {
 
 Whatever was thrown is kept as the error's `.cause`.
 
+If the code throws your own errors, name them in `errors` to keep them. Any that you leave out becomes `System.Unexpected`:
+
+```ts
+const user = await attemptAsync(() => loadUser(id), { errors: UserErrors.NotFound });
+// Result<User, User.NotFound | System.Unexpected>
+```
+
 Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
 
 ```ts
