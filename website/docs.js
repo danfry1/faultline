@@ -1,78 +1,35 @@
-/* ── Sidebar scroll sync ───────────────────────────────── */
+/* ── Menu on small screens ──────────────────────────────── */
 
-(function setupDocsSidebar() {
-  const nav = document.querySelector('.docs-nav');
-  if (!nav) return;
+(function () {
+  var button = document.querySelector('.docs-menu');
+  var nav = document.querySelector('.docs-nav');
+  if (!button || !nav) return;
 
-  const links = Array.from(nav.querySelectorAll('a[href^="#"]'));
-  const targets = links
-    .map(function (link) {
-      return {
-        link: link,
-        target: document.getElementById(link.getAttribute('href').slice(1)),
-      };
-    })
-    .filter(function (entry) {
-      return entry.target;
-    });
-
-  if (targets.length === 0) return;
-
-  var observer = new IntersectionObserver(
-    function (entries) {
-      for (var i = 0; i < entries.length; i++) {
-        if (entries[i].isIntersecting) {
-          for (var j = 0; j < targets.length; j++) {
-            targets[j].link.classList.remove('is-active');
-          }
-          var match = targets.find(function (t) {
-            return t.target === entries[i].target;
-          });
-          if (match) match.link.classList.add('is-active');
-        }
-      }
-    },
-    { rootMargin: '-80px 0px -60% 0px', threshold: 0 }
-  );
-
-  for (var k = 0; k < targets.length; k++) {
-    observer.observe(targets[k].target);
-  }
+  button.addEventListener('click', function () {
+    button.setAttribute('aria-expanded', String(nav.classList.toggle('is-open')));
+  });
 })();
 
-/* ── Mobile drawer ─────────────────────────────────────── */
+/* ── Mark the section being read in "On this page" ──────── */
 
-(function setupMobileDrawer() {
-  var toggle = document.querySelector('.docs-drawer-toggle');
-  var sidebar = document.querySelector('.docs-sidebar');
-  var overlay = document.querySelector('.docs-drawer-overlay');
+(function () {
+  var links = Array.from(document.querySelectorAll('.docs-toc a'));
+  if (links.length === 0) return;
 
-  if (!toggle || !sidebar || !overlay) return;
-
-  function openDrawer() {
-    sidebar.classList.add('is-open');
-    overlay.classList.add('is-open');
-  }
-
-  function closeDrawer() {
-    sidebar.classList.remove('is-open');
-    overlay.classList.remove('is-open');
-  }
-
-  toggle.addEventListener('click', function () {
-    if (sidebar.classList.contains('is-open')) {
-      closeDrawer();
-    } else {
-      openDrawer();
-    }
+  var headings = links.map(function (link) {
+    return document.getElementById(link.getAttribute('href').slice(1));
   });
 
-  overlay.addEventListener('click', closeDrawer);
+  function update() {
+    var current = 0;
+    headings.forEach(function (heading, i) {
+      if (heading.getBoundingClientRect().top < 120) current = i;
+    });
+    links.forEach(function (link, i) {
+      link.classList.toggle('is-active', i === current);
+    });
+  }
 
-  // Close drawer when a link inside the sidebar is clicked
-  sidebar.addEventListener('click', function (e) {
-    if (e.target.tagName === 'A') {
-      closeDrawer();
-    }
-  });
+  document.addEventListener('scroll', update, { passive: true });
+  update();
 })();

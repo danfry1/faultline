@@ -1,6 +1,6 @@
 # eslint-plugin-faultline
 
-Type-aware ESLint rules for [faultline](https://github.com/danfry1/faultline) — the incremental type-safe error system for TypeScript.
+Type-aware ESLint rules for [faultline](https://github.com/danfry1/faultline) — typed errors for TypeScript, from the database to the browser.
 
 The plugin is Stage 2 of faultline's adoption path: once your errors are typed factories, these rules tell you when a `catch` block misses an error type, when a `throw` drifts from a function's declared error union, or when a raw `new Error()` should be a typed factory.
 

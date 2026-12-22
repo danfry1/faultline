@@ -3,33 +3,40 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>faultline — Type-safe errors for TypeScript</title>
-  <meta name="description" content="Define your errors. Throw them like normal. The tooling catches what you miss. Type-safe error handling for TypeScript with ESLint integration.">
+  <title>faultline — Typed errors for TypeScript, from the database to the browser</title>
+  <meta name="description" content="Define an error once. Throw or return it on the server, send it as a safe HTTP response, and handle it fully typed in the browser.">
   <link rel="icon" href="favicon.svg" type="image/svg+xml">
+  <link rel="canonical" href="https://danfry1.github.io/faultline/">
+  <meta property="og:title" content="faultline: typed errors, from the database to the browser">
+  <meta property="og:description" content="Define an error once. Throw or return it on the server, send it as a safe HTTP response, and handle it fully typed in the browser.">
+  <meta property="og:type" content="website">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=JetBrains+Mono:wght@400;600&family=Space+Grotesk:wght@400;500;600;700&display=swap">
   <link rel="stylesheet" href="styles.css">
 </head>
 <body>
 
   <!-- ── Navigation ──────────────────────────────────────── -->
 
-  <nav class="nav">
+  <a class="skip-link" href="#content">Skip to content</a>
+  <header class="nav">
     <div class="nav-inner">
       <a href="index.html" class="nav-brand">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M2 12h4l2-6 3 12 2.5-8 1.5 4h2l2-3h3"/></svg>
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M2 12h4l2-6 3 12 2.5-8 1.5 4h2l2-3h3"/></svg>
         faultline
       </a>
-      <button class="nav-hamburger" aria-expanded="false" aria-label="Toggle menu">
-        <span></span>
-        <span></span>
-        <span></span>
-      </button>
-      <ul class="nav-links">
-        <li><a href="docs.html">Docs</a></li>
-        <li><a href="https://github.com/danfry1/faultline" target="_blank" rel="noopener noreferrer">GitHub</a></li>
-      </ul>
+      <nav aria-label="Main">
+        <ul class="nav-links">
+          <li><a href="docs/getting-started.html">Docs</a></li>
+          <li><a href="docs/api.html">API</a></li>
+          <li><a href="https://github.com/danfry1/faultline">GitHub</a></li>
+        </ul>
+      </nav>
     </div>
-  </nav>
+  </header>
 
+  <main id="content">
   <!-- ── Hero ────────────────────────────────────────────── -->
 
   <section class="hero">
@@ -37,15 +44,15 @@
       <div class="hero-grid">
 
         <div class="hero-text">
-          <h1>Errors your compiler understands</h1>
-          <p class="hero-sub">Define your errors. Throw them like normal. The tooling catches what you miss.</p>
+          <h1>Typed errors, from the database to the browser</h1>
+          <p class="hero-sub">Define an error once. Throw it on the server, send it safely over HTTP, and handle it in the client with its type intact.</p>
 
           <div class="install-box">
             <div class="install-tabs" id="install-tabs">
-              <button class="install-tab is-active" data-pm="npm">npm</button>
-              <button class="install-tab" data-pm="bun">bun</button>
-              <button class="install-tab" data-pm="pnpm">pnpm</button>
-              <button class="install-tab" data-pm="yarn">yarn</button>
+              <button type="button" class="install-tab is-active" data-pm="npm">npm</button>
+              <button type="button" class="install-tab" data-pm="bun">bun</button>
+              <button type="button" class="install-tab" data-pm="pnpm">pnpm</button>
+              <button type="button" class="install-tab" data-pm="yarn">yarn</button>
             </div>
             <div class="install-cmd">
               <code><span id="install-cmd">npm install faultline</span></code>
@@ -54,12 +61,18 @@
           </div>
 
           <div class="hero-ctas">
-            <a href="docs.html" class="btn btn-primary">Get Started</a>
-            <a href="https://github.com/danfry1/faultline" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">GitHub</a>
+            <a href="docs/getting-started.html" class="btn btn-primary">Get started</a>
+            <a href="https://github.com/danfry1/faultline" class="btn btn-secondary">GitHub</a>
           </div>
+
+          <ul class="hero-facts">
+            <li>No dependencies</li>
+            <li>7 KB for everything, 4 KB in the browser</li>
+            <li>Works with the <code>throw</code> you have</li>
+          </ul>
         </div>
 
-        <div class="demo-editor" id="demo-editor"></div>
+        <div class="demo-editor" id="demo-editor" role="group" aria-label="One error, from definition to browser"></div>
 
       </div>
     </div>
@@ -71,69 +84,92 @@
     <path d="M0 16h200l20-8 15 16 12-10 8 6h30l10-4 15 12 10-8 6 3h60l12-6 18 14 14-10 8 5h50l20-10 25 20 18-14 10 7h40l8-3 12 10 10-8 6 4h80l15-6 20 16 16-12 10 6h60l10-4 14 12 12-10 8 5h50l18-8 22 18 15-12 8 6h30l10-5 16 14 12-10 6 4h100"/>
   </svg>
 
-  <!-- ── Two paths ──────────────────────────────────────────── -->
+  <!-- ── One definition ───────────────────────────────────── -->
 
   <section class="section">
     <div class="container">
+      <h2 class="walkthrough-heading">One definition, every layer</h2>
+      <p class="section-sub">Most apps describe the same failure four times: a class, a status code, a response shape and a check in the client. Nothing tells you when they drift apart.</p>
+
+      <div class="layers">
+        <div class="layer">
+          <h3>Service</h3>
+          <p>A real <code>Error</code> with a tag, a code, a status and typed data. Throw it or return it.</p>
+        </div>
+        <div class="layer">
+          <h3>Database</h3>
+          <p><a href="docs/transactions.html"><code>transaction</code></a> rolls back when the work returns an error, not only when it throws.</p>
+        </div>
+        <div class="layer">
+          <h3>HTTP</h3>
+          <p><a href="docs/server-and-client.html#send-a-response"><code>toProblemDetails</code></a> builds the response. Internal details and unexpected errors stay on the server.</p>
+        </div>
+        <div class="layer">
+          <h3>Client</h3>
+          <p><a href="docs/server-and-client.html#handle-it-in-the-client"><code>fromProblemDetails</code></a> checks the response and gives back the same typed error.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <!-- ── Two paths ──────────────────────────────────────────── -->
+
+  <section class="section section-alt">
+    <div class="container">
       <h2 class="walkthrough-heading">Pick your starting point</h2>
-      <p class="section-sub">Both paths use the same error definitions. Start simple and level up, or jump straight into the full system.</p>
+      <p class="section-sub">Both paths use the same definitions, so you can start with one and move to the other later. Coming from <a href="docs/migrating-from-try-catch.html">try/catch</a> or <a href="docs/migrating-from-neverthrow.html">neverthrow</a>? There is a guide for each.</p>
 
       <div class="paths">
 
         <!-- Path 1: Throw/Catch -->
         <div class="path-card">
-          <div class="path-badge">Start here</div>
+          <div class="path-badge">Keep your code</div>
           <h3>Throw &amp; catch</h3>
-          <p class="path-desc">Keep your existing patterns. Define typed errors, throw them, and let the ESLint plugin catch your mistakes.</p>
+          <p class="path-desc">Define typed errors and throw them as you do now. The ESLint plugin checks your catch blocks.</p>
 
-          <div class="code-block" data-line-numbers="false">
-            <code>
-throw UserErrors.NotFound({ userId: id });
+          <div class="code-block"><pre tabindex="0"><code>throw UserErrors.NotFound({ userId: id });
 
-// catch — fully typed
+// and in the catch block
 if (isErrorTag(e, UserErrors.NotFound)) {
-  e.data.userId  // string
-  e.status       // 404
-}
-            </code>
-          </div>
+  e.data.userId; // string
+  e.status; // 404
+}</code></pre></div>
 
           <ul class="path-features">
             <li>ESLint warns on <code>throw new Error()</code></li>
             <li>ESLint flags incomplete catch blocks</li>
-            <li>Structured <code>.toJSON()</code> serialization</li>
-            <li>Zero paradigm shift</li>
+            <li>Structured logs from <code>.toJSON()</code></li>
+            <li>Works alongside your existing error classes</li>
           </ul>
 
-          <a href="docs.html#installation" class="btn btn-secondary" style="width: 100%; justify-content: center;">Get started</a>
+          <a href="docs/throw-and-catch.html" class="btn btn-secondary btn-wide">Read about throwing</a>
         </div>
 
         <!-- Path 2: Full system -->
         <div class="path-card path-card-advanced">
-          <div class="path-badge path-badge-advanced">Full power</div>
-          <h3>Result types &amp; beyond</h3>
-          <p class="path-desc">Compiler-tracked errors through your entire pipeline. Exhaustive matching, error boundaries, and typed recovery.</p>
+          <div class="path-badge path-badge-advanced">Compiler-checked</div>
+          <h3>Return Results</h3>
+          <p class="path-desc">Return errors as values. The compiler knows every way a call can fail, and callers cannot forget one.</p>
 
-          <div class="code-block" data-line-numbers="false">
-            <code>
-getUser(userId)
-  .andThen(user => chargeCard(user, amount))
-  .match({
-    ok: (receipt) => ({ status: 200 }),
-    'User.NotFound': (e) => ({ status: 404 }),
-    'Payment.Declined': () => ({ status: 402 }),
-  });
-            </code>
-          </div>
+          <div class="code-block"><pre tabindex="0"><code>const result = await gen(async function* () {
+  const user = yield* await findUser(userId);
+  return yield* await chargeCard(user, total);
+});
+
+result.match({
+  ok: (charge) =&gt; receipt(charge),
+  'User.NotFound': () =&gt; signIn(),
+  'Payment.Declined': () =&gt; retry(),
+}); // leave one out, and it does not compile</code></pre></div>
 
           <ul class="path-features">
-            <li>Same <code>defineErrors</code> — nothing to rewrite</li>
-            <li>Compiler tracks every error in the chain</li>
-            <li>Exhaustive matching and <code>catchTag</code> recovery</li>
-            <li>Cross-layer boundary mappings</li>
+            <li>The same definitions, so nothing to rewrite</li>
+            <li>The errors of every step, inferred</li>
+            <li>Plain <code>async</code> functions, no wrapper type</li>
+            <li>Every problem in a form at once, with <code>all</code></li>
           </ul>
 
-          <a href="docs.html#ok-err" class="btn btn-primary" style="width: 100%; justify-content: center;">Explore Result types</a>
+          <a href="docs/results.html" class="btn btn-primary btn-wide">Read about Results</a>
         </div>
 
       </div>
@@ -142,18 +178,18 @@ getUser(userId)
 
   <!-- ── What the ESLint plugin catches ───────────────────── -->
 
-  <section class="section" style="background: var(--bg-surface);">
+  <section class="section">
     <div class="container">
-      <h2 class="walkthrough-heading">The ESLint plugin is the secret weapon</h2>
-      <p class="section-sub">No other error library has this. The linter knows what your functions throw and tells you what you missed.</p>
+      <h2 class="walkthrough-heading">The linter covers what the compiler cannot</h2>
+      <p class="section-sub">TypeScript does not check what a function throws. List its errors with <code>throws</code> and the ESLint plugin does.</p>
 
       <div class="lint-scenarios">
 
         <div class="lint-scenario">
           <div class="lint-scenario-header">
-            <span class="lint-icon">⚠</span>
+            <span class="lint-icon" aria-hidden="true">⚠</span>
             <div>
-              <strong>You write a raw throw</strong>
+              <h3>You write a raw throw</h3>
               <span class="lint-rule">faultline/no-raw-throw</span>
             </div>
           </div>
@@ -162,78 +198,71 @@ getUser(userId)
 
         <div class="lint-scenario">
           <div class="lint-scenario-header">
-            <span class="lint-icon">⚠</span>
+            <span class="lint-icon" aria-hidden="true">⚠</span>
             <div>
-              <strong>Your catch block is incomplete</strong>
+              <h3>Your catch block is incomplete</h3>
               <span class="lint-rule">faultline/uncovered-catch</span>
             </div>
           </div>
-          <p>Analyzes what each function can throw — even across files — and warns when your catch doesn't cover all cases.</p>
+          <p>Knows which errors the functions you call can throw, in any file, and reports the ones your catch drops.</p>
         </div>
 
         <div class="lint-scenario">
           <div class="lint-scenario-header">
-            <span class="lint-icon">⚠</span>
+            <span class="lint-icon" aria-hidden="true">⚠</span>
             <div>
-              <strong>Someone adds a new error type</strong>
+              <h3>Someone adds a new error type</h3>
               <span class="lint-rule">faultline/uncovered-catch</span>
             </div>
           </div>
-          <p>Immediately flags every catch block in your codebase that needs updating. You'll never silently miss a new error type.</p>
+          <p>Reports the callers whose catch blocks handle some of a function's errors and drop the new one.</p>
         </div>
 
       </div>
     </div>
   </section>
 
-  <!-- ── Try it live ────────────────────────────────────────── -->
+  <!-- ── Compare and see it whole ─────────────────────────── -->
 
-  <section class="section">
-    <div class="container">
-      <div class="playground-section">
-        <div class="playground-text">
-          <h2>Try it live</h2>
-          <p>A pre-configured TypeScript project with faultline installed. Edit the code, run it, experiment with the API.</p>
-          <a href="https://stackblitz.com/fork/github/danfry1/faultline/tree/main/playground?file=src%2Findex.ts&startScript=start" target="_blank" rel="noopener noreferrer" class="btn btn-primary">
-            <svg width="16" height="16" viewBox="0 0 28 28" fill="currentColor"><path d="M12.747 16.273h-7.46L18.925 1.5l-3.671 10.227h7.46L9.075 26.5l3.672-10.227z"/></svg>
-            Open in StackBlitz
-          </a>
-          <a href="https://github.com/danfry1/faultline/tree/main/examples" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">View examples on GitHub</a>
-        </div>
-        <div class="playground-embed">
-          <iframe
-            src="https://stackblitz.com/github/danfry1/faultline/tree/main/playground?embed=1&file=src/index.ts&theme=dark&startScript=start&hideNavigation=1&hideExplorer=1&view=editor&terminal=start"
-            style="width:100%; height:600px; border:0; border-radius: var(--radius-md); overflow:hidden;"
-            title="faultline playground"
-            allow="accelerometer; ambient-light-sensor; camera; encrypted-media; geolocation; gyroscope; hid; microphone; midi; payment; usb; vr; xr-spatial-tracking"
-            sandbox="allow-forms allow-modals allow-popups allow-presentation allow-same-origin allow-scripts"
-          ></iframe>
-        </div>
+  <section class="section section-alt">
+    <div class="container more">
+      <div>
+        <h2>See a whole app</h2>
+        <p>A booking service with a server, a database and a form. Validation errors land on the right field, a declined card releases the seats, and all three parts share one file of definitions.</p>
+        <a href="https://github.com/danfry1/faultline/tree/main/examples/booking" class="btn btn-secondary">Browse the example</a>
+      </div>
+      <div>
+        <h2>Compare the options</h2>
+        <p>neverthrow, better-result and Effect are good libraries, and sometimes the better choice. The comparison says when, with features and bundle sizes side by side.</p>
+        <a href="docs/comparison.html" class="btn btn-secondary">Read the comparison</a>
       </div>
     </div>
   </section>
 
   <!-- ── Ready to start? ──────────────────────────────────── -->
 
-  <section class="section" style="background: var(--bg-surface);">
-    <div class="container" style="text-align: center;">
-      <h2>Ready to start?</h2>
+  <section class="section">
+    <div class="container cta">
+      <h2>Define your first error</h2>
       <div class="cta-install"><code>npm install faultline</code></div>
       <div class="cta-buttons">
-        <a href="docs.html" class="btn btn-primary">Read the docs</a>
-        <a href="https://github.com/danfry1/faultline" target="_blank" rel="noopener noreferrer" class="btn btn-secondary">Browse on GitHub</a>
+        <a href="docs/getting-started.html" class="btn btn-primary">Get started</a>
+        <a href="https://github.com/danfry1/faultline" class="btn btn-secondary">Browse on GitHub</a>
       </div>
     </div>
   </section>
+
+  </main>
 
   <!-- ── Footer ──────────────────────────────────────────── -->
 
   <footer class="footer">
     <div class="container">
       <ul class="footer-links">
-        <li><a href="docs.html">Docs</a></li>
-        <li><a href="https://github.com/danfry1/faultline" target="_blank" rel="noopener noreferrer">GitHub</a></li>
-        <li><a href="https://npmjs.com/package/faultline" target="_blank" rel="noopener noreferrer">npm</a></li>
+        <li><a href="docs/getting-started.html">Docs</a></li>
+        <li><a href="docs/comparison.html">Comparison</a></li>
+        <li><a href="https://github.com/danfry1/faultline">GitHub</a></li>
+        <li><a href="https://npmjs.com/package/faultline">npm</a></li>
       </ul>
       <p>MIT License</p>
     </div>

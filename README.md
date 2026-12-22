@@ -5,40 +5,90 @@
 [![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
 [![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](https://www.npmjs.com/package/faultline?activeTab=dependencies)
 
-The incremental type-safe error system for TypeScript.
+Typed errors for TypeScript, from the database to the browser.
 
-Define your errors. Throw them like normal. The ESLint plugin tells you when you miss something. Adopt Result types and boundaries when you're ready — or don't. Either way, your app is better off.
+Define an error once. That one definition gives you an `Error` to throw or return, a safe HTTP response, the same typed error back in the client, and a compiler or lint error when someone forgets to handle it.
+
+**Define it**, in a file the server and the client share:
 
 ```ts
 import { defineErrors } from 'faultline';
 
-const UserErrors = defineErrors('User', {
-  NotFound: {
-    status: 404,
-    message: (data: { userId: string }) => `User ${data.userId} not found`,
+const SignupErrors = defineErrors('Signup', {
+  EmailTaken: {
+    status: 409,
+    message: (data: { email: string; existingUserId: string }) => `${data.email} is already registered`,
+    expose: { email: 'string' }, // existingUserId never leaves the server
   },
-  Unauthorized: { status: 401 },
 });
-
-// Just throw — it's a real Error with typed data, a code, and a status
-throw UserErrors.NotFound({ userId: '42' });
 ```
+
+**Throw it** on the server, and turn whatever was thrown into a response:
+
+```ts
+import { toProblemDetails } from 'faultline';
+
+async function handler(request: Request) {
+  try {
+    const { email } = (await request.json()) as { email: string };
+    const existing = await db.users.findByEmail(email);
+    if (existing) throw SignupErrors.EmailTaken({ email, existingUserId: existing.id });
+    return Response.json(await db.users.create({ email }), { status: 201 });
+  } catch (thrown) {
+    const problem = toProblemDetails(thrown); // anything unexpected becomes a bare 500
+    return Response.json(problem, { status: problem.status });
+  }
+}
+```
+
+**Handle it** in the browser, with its type intact:
+
+```ts
+import { fromProblemDetails } from 'faultline';
+
+const response = await fetch('/api/signup', { method: 'POST', body: JSON.stringify({ email }) });
+if (!response.ok) {
+  const error = fromProblemDetails(await response.json().catch(() => undefined), SignupErrors);
+
+  if (error._tag === 'Signup.EmailTaken') showFieldError('email', `${error.data.email} is taken`);
+  else showBanner('Something went wrong. Try again.');
+}
+```
+
+Reading `error.data.existingUserId` there does not compile, because the server never sends it.
+
+No dependencies, no runtime to adopt, about 7 KB minified and gzipped if you use all of it. For the whole path in one small app, see [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking).
+
+**[Read the documentation](https://danfry1.github.io/faultline/)**
 
 ## Why
 
-TypeScript tells you the shape of your data, but not the shape of your failures. Catch blocks give you `unknown`. Hand-rolled error classes drift out of sync. A new error type gets added and nothing tells you to handle it.
+TypeScript checks the shape of your data, but not of your failures. A `catch` gives you `unknown`. So the same failure gets described again at every layer: an error class in the service, a rollback rule around the transaction, a status code in the route, a string comparison in the client. Those copies drift apart, and nothing tells you when they do.
 
-Faultline fixes this incrementally. You don't need to rewrite your app. You don't need to learn a new paradigm. Start with what you already know — `throw` and `catch` — and let the tooling guide you forward.
+With faultline each layer reads the one definition:
+
+| Layer | What the definition gives you |
+|---|---|
+| Service | A real `Error` with a tag, a code, a status and typed data. [Throw it](#stage-1-define-and-throw) or [return it](#stage-3-result-types) |
+| Database | A [transaction that rolls back](#database-transactions) when its work returns an error |
+| HTTP | An [RFC 9457 response](#http-responses) with nothing internal in it |
+| Client | The [same typed error](#typed-errors-in-the-client), checked on arrival |
+| Logs | [JSON that never throws](#serialization), with context, causes and redaction |
+| Compiler and linter | [A failed check](#eslint-plugin) when a new error is not handled |
+
+You can adopt one layer at a time, and keep `throw` and `catch` for as long as you like.
 
 ## How faultline differs
 
-**vs. neverthrow, ts-results, true-myth.** These are solid Result-type libraries. Faultline's difference is that it doesn't ask you to convert your throws first. Stage 1 — typed factories plus the ESLint plugin — delivers most of the value while your code keeps using `throw` and `catch`. Result types are there when you want them at Stage 3.
+**vs. neverthrow.** neverthrow gives you a `Result` type and leaves the errors to you: you design them, map them to responses, and parse them in the client. Faultline covers those too, and you can adopt it without giving up `throw`. neverthrow accepts any value as an error, where faultline requires a defined one, and it is smaller. [Migration guide](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-neverthrow.md).
 
-**vs. Effect.** Effect is more powerful and more mature. Faultline is narrowly focused on errors: no effect system, no runtime, no scheduler. Just typed errors plus optional Results. The learning curve is hours, not weeks.
+**vs. better-result.** The closest in spirit: tagged errors, generators, and codecs for sending Results between services. It is smaller, and has retries built in. Faultline adds what surrounds the Result: HTTP problem responses, transactions, lint rules, and typed errors for functions that throw.
 
-**vs. typed `Error` subclasses.** Custom Error classes work. Faultline derives consistent tags, codes, status values, and serialization from a single declaration, ships an ESLint plugin that catches drift, and gives you a smooth path to Result types if you want them later.
+**vs. Effect.** Effect also carries typed errors from server to client, along with dependency injection, concurrency, retries and streaming. It is far more capable, and it is a way of writing the whole program. Faultline only does errors, in ordinary `async` functions.
 
-**vs. the `?=` proposal.** You may have seen the TC39 [Safe Assignment Operator (`?=`) proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator) or libraries that return `[error, value]` tuples. Faultline uses discriminated unions instead because: (1) TypeScript narrows discriminated unions more reliably than tuple truthiness — after `if (isErr(result))`, the compiler *guarantees* the error type; (2) the `?=` proposal doesn't type the error — it's still `unknown`; (3) a single `result` value composes with `.match()`, returns cleanly from functions, and chains methods. If you prefer tuple syntax, a one-line helper gets you there and your errors stay fully typed (see "Why not `[err, value]` tuples?" below).
+**vs. `Error` subclasses.** Classes work, and `instanceof` narrows them. You still write the status, the serialization, the client's copy and the checks yourself. [Migration guide](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-try-catch.md).
+
+**vs. `[error, value]` tuples and the [`?=` proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator).** They change how you catch an error, not what you know about it: it is still `unknown`. If you like the syntax, [a short helper](#why-not-err-value-tuples) gives you typed tuples.
 
 ## Install
 
@@ -46,6 +96,8 @@ Faultline fixes this incrementally. You don't need to rewrite your app. You don'
 npm install faultline
 npm install -D eslint-plugin-faultline  # recommended
 ```
+
+Moving an existing codebase? Start with the guide for [`try`/`catch` and `Error` classes](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-try-catch.md) or for [neverthrow](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-neverthrow.md).
 
 ## The Adoption Path
 
@@ -287,7 +339,7 @@ This errors on any raw `throw` and any uncovered catch — pushing you toward Re
 
 ### Why not `[err, value]` tuples?
 
-We chose discriminated unions over tuples (see "How faultline differs" above). If you prefer the tuple syntax, a one-line helper gets you there — and your errors stay fully typed:
+A Result is one value, so you can return it, chain it and `.match()` on it, and after `if (isErr(result))` the compiler knows which side you are on. If you prefer tuples, a short helper gets you there and your errors stay typed:
 
 ```ts
 function tryResult<T, E extends AppError>(
@@ -740,6 +792,8 @@ bun run typecheck    # type-check every package
 bun run test         # run all tests (core enforces a coverage gate)
 bun run lint         # oxlint
 bun run build        # build all packages
+bun run limits       # check bundle size and type-checking cost, after a build
+bun run site         # build website/docs from docs/*.md
 ```
 
 Releases are managed with [Changesets](https://github.com/changesets/changesets): include a changeset with any user-facing change (`bun run changeset`). See [CONTRIBUTING.md](https://github.com/danfry1/faultline/blob/main/CONTRIBUTING.md) for the full workflow.

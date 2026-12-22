@@ -12,6 +12,11 @@ test('the published README is the same as the repository README', async () => {
   expect(published === readme).toBe(true);
 });
 
+const documents: Record<string, string> = { 'README.md': readme };
+for (const name of new Bun.Glob('*.md').scanSync(`${root}docs`)) {
+  documents[`docs/${name}`] = await Bun.file(`${root}docs/${name}`).text();
+}
+
 /** What the snippets take for granted. A snippet that declares one of these itself shadows it. */
 const PRELUDE = `
 interface User { id: string; name: string; email: string }
@@ -41,6 +46,7 @@ declare const db: {
   get(id: string): User | undefined;
   users: {
     find(id: string): Promise<User | undefined>;
+    findByEmail(email: string): Promise<User | undefined>;
     findUnique(query: { where: { id: string } }): Promise<User | null>;
     create(user: { email: string }): Promise<User>;
   };
@@ -52,12 +58,25 @@ declare function chargeCard(user: User, total: number): Promise<Result<Charge, I
 declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;
+/** A function that still returns a neverthrow Result */
+declare function legacyFindUser(id: string): {
+  match<A, B>(onOk: (user: User) => A, onErr: (error: { type: 'NotFound'; userId: string }) => B): A | B;
+};
 declare function isUniqueViolation(thrown: unknown): boolean;
 declare function createProfile(userId: string): Promise<User>;
 declare function respondWith(error: AppError): void;
 declare function logUnmappedError(error: AppError): void;
 declare const logger: { error(entry: unknown): void };
 declare const form: FormData;
+// Frameworks, as far as the error handlers use them
+interface Reply { status(code: number): Reply; type(mime: string): Reply; json(body: object): void; send(body: object): void; headersSent: boolean }
+declare const express: { use(handler: (thrown: unknown, req: { path: string }, res: Reply, next: (thrown: unknown) => void) => void): void };
+declare const hono: { onError(handler: (thrown: Error, c: { req: { path: string } }) => Response): void };
+declare const fastify: { setErrorHandler(handler: (thrown: unknown, request: { url: string }, reply: Reply) => void): void };
+declare function test(name: string, body: () => void | Promise<void>): void;
+declare function expect(value: unknown): { toBe(expected: unknown): void };
+declare function sql(statement: string): Promise<void>;
+declare const tx: Tx, cart: Cart, user: User;
 declare function showWelcome(user: User): void;
 declare function showBanner(message: string): void;
 declare function showFieldError(field: string, message: string): void;
@@ -69,30 +88,40 @@ declare const result: Result<User, Infer<typeof UserErrors.NotFound> | Infer<typ
 declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>;
 `;
 
-const TYPES = ['AppError', 'Boundary', 'Infer', 'Result'];
-const HEADER = `import { ${Object.keys(faultline).join(', ')} } from 'faultline';
+const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'TypedPromise'];
+const HEADER = `import { expectErr, expectErrTag, expectOk } from 'faultline/test';
+import { ${Object.keys(faultline).join(', ')} } from 'faultline';
 import type { ${TYPES.join(', ')} } from 'faultline';`;
 
-const snippets = [...readme.matchAll(/^```ts\n([\s\S]*?)^```/gm)].map((match) => ({
-  line: readme.slice(0, match.index).split('\n').length + 1,
-  code: match[1]!,
-}));
+// Blocks marked `ts neverthrow` show the code to migrate from, and are skipped
+const snippets = Object.entries(documents).flatMap(([document, text]) =>
+  [...text.matchAll(/^```ts\n([\s\S]*?)^```/gm)].map((match) => ({
+    document,
+    line: text.slice(0, match.index).split('\n').length + 1,
+    code: match[1]!,
+  })),
+);
 
-test('every TypeScript snippet in the README compiles', () => {
+test('every TypeScript snippet in the README and docs compiles', () => {
   const files = new Map<string, string>();
+  const sources = new Map<string, (typeof snippets)[number]>();
   const unknownImports: string[] = [];
 
-  for (const { line, code } of snippets) {
+  for (const snippet of snippets) {
+    const { document, line, code } = snippet;
     const body = code
       .replace(/^import (?:type )?\{([^}]*)\} from 'faultline';$/gm, (_, names: string) => {
         for (const name of names.split(',').map((n) => n.replace(/\btype\b/, '').trim()).filter(Boolean)) {
-          if (!(name in faultline) && !TYPES.includes(name)) unknownImports.push(`${name} (line ${line})`);
+          if (!(name in faultline) && !TYPES.includes(name)) unknownImports.push(`${name} (${document}:${line})`);
         }
         return '';
       })
+      .replace(/^import .* from 'faultline\/test';$/gm, '')
       // One snippet starts at the catch block of the snippet before it
       .replace(/^catch \(/, 'try {} catch (');
-    files.set(`${root}README-${line}.ts`, `${HEADER}${PRELUDE}export async function snippet() {\n${body}\n}`);
+    const file = `${root}snippet-${sources.size}.ts`;
+    sources.set(file, snippet);
+    files.set(file, `${HEADER}${PRELUDE}export async function snippet() {\n${body}\n}`);
   }
 
   const options: ts.CompilerOptions = {
@@ -104,7 +133,10 @@ test('every TypeScript snippet in the README compiles', () => {
     moduleResolution: ts.ModuleResolutionKind.Bundler,
     lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
     types: [],
-    paths: { faultline: [`${root}packages/faultline/src/index.ts`] },
+    paths: {
+      faultline: [`${root}packages/faultline/src/index.ts`],
+      'faultline/test': [`${root}packages/faultline/src/test.ts`],
+    },
   };
   const host = ts.createCompilerHost(options);
   const { getSourceFile, fileExists, readFile } = host;
@@ -120,8 +152,8 @@ test('every TypeScript snippet in the README compiles', () => {
     .map((d) => {
       const offset = `${HEADER}${PRELUDE}`.split('\n').length;
       const at = d.file ? d.file.getLineAndCharacterOfPosition(d.start ?? 0).line - offset : 0;
-      const start = Number(d.file?.fileName.match(/README-(\d+)/)?.[1] ?? 0);
-      return `README.md:${start + at}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n').split('\n')[0]}`;
+      const source = sources.get(d.file?.fileName ?? '');
+      return `${source?.document}:${(source?.line ?? 0) + at}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n').split('\n')[0]}`;
     });
 
   expect(snippets.length).toBeGreaterThan(15);

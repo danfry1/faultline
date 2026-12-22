@@ -1,4 +1,4 @@
-/* demo.js — Animated ESLint simulation (4-act loop) for the faultline homepage.
+/* demo.js — One error followed through the layers of an app (4-act loop) for the faultline homepage.
    All content is built from hardcoded helper functions wrapping static string
    literals. No user input is involved. */
 
@@ -18,38 +18,41 @@
     return '<div class="demo-line"><span class="demo-gutter">' + n + '</span><span class="demo-line-code">' + content + '</span></div>';
   }
 
-  // ── Captions for each act ──────────────────────────────────────────────────
+  // ── File name and caption for each act ─────────────────────────────────────
+  var files = ['errors.ts', 'service.ts', 'import-users.ts', 'signup-form.ts'];
   var captions = [
-    'An untyped throw. No structure, no data, catch gets <code>unknown</code>.',
-    'One-line fix. Now it carries a tag, code, status, and typed data.',
-    'But this catch block doesn\u2019t handle all the errors\u2026',
-    'Handled. <code>e.data.userId</code> is <code>string</code> \u2014 fully typed.'
+    'Define the error once: its status, its data, and what a client may see.',
+    'Throw it. <code>throws</code> puts it in the function’s type.',
+    'A caller drops it. The linter knows what <code>signUp</code> throws.',
+    'In the browser it is still typed. What the server kept back does not compile.'
   ];
 
-  // ── Act 1: Raw throw ──────────────────────────────────────────────────────
+  // ── Act 1: Define ──────────────────────────────────────────────────────────
   function buildAct1() {
     return (
-      line(1, kw('async') + ' ' + kw('function') + ' ' + fn('getUser') + '(id: ' + tp('string') + ') {') +
-      line(2, '  ' + kw('const') + ' user = ' + kw('await') + ' db.' + fn('find') + '(id);') +
-      line(3, '  ' + kw('if') + ' (!user) {') +
-      line(4, '    <span class="demo-squiggly" id="squig-1">' + kw('throw') + ' ' + kw('new') + ' ' + tp('Error') + '(' + str('"User not found"') + ');</span>') +
-      line(5, '  }') +
-      line(6, '  ' + kw('return') + ' user;') +
-      line(7, '}') +
-      '<div class="demo-tooltip" id="tip-1"><span class="tooltip-icon">\u26A0</span> <span class="tooltip-rule">faultline/no-raw-throw</span> Use a typed error factory</div>'
+      line(1, kw('const') + ' SignupErrors = ' + fl('defineErrors') + '(' + str("'Signup'") + ', {') +
+      line(2, '  ' + prop('EmailTaken') + ': {') +
+      line(3, '    ' + prop('status') + ': ' + num('409') + ',') +
+      line(4, '    ' + prop('message') + ': (d: { email: ' + tp('string') + '; userId: ' + tp('string') + ' }) =&gt;') +
+      line(5, '      ' + str('`${d.email} is already registered`') + ',') +
+      line(6, '    ' + prop('expose') + ': { ' + prop('email') + ': ' + str("'string'") + ' },') +
+      line(7, '  },') +
+      line(8, '});') +
+      '<div class="demo-gutter-pulse" id="pulse-1"></div>'
     );
   }
 
-  // ── Act 2: Fixed with typed factory ────────────────────────────────────────
+  // ── Act 2: Throw ───────────────────────────────────────────────────────────
   function buildAct2() {
     return (
-      line(1, kw('async') + ' ' + kw('function') + ' ' + fn('getUser') + '(id: ' + tp('string') + ') {') +
-      line(2, '  ' + kw('const') + ' user = ' + kw('await') + ' db.' + fn('find') + '(id);') +
-      line(3, '  ' + kw('if') + ' (!user) {') +
-      line(4, '    ' + kw('throw') + ' ' + fl('UserErrors') + '.' + fl('NotFound') + '({ ' + prop('userId') + ': id });') +
-      line(5, '  }') +
-      line(6, '  ' + kw('return') + ' user;') +
-      line(7, '}') +
+      line(1, kw('const') + ' signUp = ' + fl('throws') + '(') +
+      line(2, '  [' + fl('SignupErrors') + '.' + fl('EmailTaken') + '],') +
+      line(3, '  ' + kw('async') + ' (email: ' + tp('string') + ') =&gt; {') +
+      line(4, '    ' + kw('const') + ' user = ' + kw('await') + ' db.' + fn('findByEmail') + '(email);') +
+      line(5, '    ' + kw('if') + ' (user) ' + kw('throw') + ' ' + fl('SignupErrors') + '.' + fl('EmailTaken') + '(') +
+      line(6, '      { email, ' + prop('userId') + ': user.id });') +
+      line(7, '    ' + kw('return') + ' db.' + fn('create') + '({ email });') +
+      line(8, '  });') +
       '<div class="demo-gutter-pulse" id="pulse-2"></div>'
     );
   }
@@ -58,25 +61,25 @@
   function buildAct3() {
     return (
       line(1, kw('try') + ' {') +
-      line(2, '  ' + kw('const') + ' user = ' + kw('await') + ' ' + fn('getUser') + '(id);') +
+      line(2, '  ' + kw('await') + ' ' + fn('signUp') + '(email);') +
       line(3, '<span class="demo-squiggly" id="squig-3">} ' + kw('catch') + ' (e) {</span>') +
-      line(4, '<span class="demo-squiggly" id="squig-3b">  ' + kw('return') + ' { ' + prop('status') + ': ' + num('500') + ' };</span>') +
+      line(4, '<span class="demo-squiggly" id="squig-3b">  failed.' + fn('push') + '(email);</span>') +
       line(5, '}') +
-      '<div class="demo-tooltip" id="tip-3"><span class="tooltip-icon">\u26A0</span> <span class="tooltip-rule">faultline/uncovered-catch</span> NotFound, Unauthorized not handled</div>'
+      '<div class="demo-tooltip" id="tip-3"><span class="tooltip-icon">⚠</span> <span class="tooltip-rule">faultline/uncovered-catch</span> signUp can throw Signup.EmailTaken</div>'
     );
   }
 
-  // ── Act 4: Typed catch ─────────────────────────────────────────────────────
+  // ── Act 4: Typed in the client ─────────────────────────────────────────────
   function buildAct4() {
     return (
-      line(1, kw('try') + ' {') +
-      line(2, '  ' + kw('const') + ' user = ' + kw('await') + ' ' + fn('getUser') + '(id);') +
-      line(3, '} ' + kw('catch') + ' (e) {') +
-      line(4, '  ' + kw('if') + ' (' + fl('isErrorTag') + '(e, ' + fl('UserErrors') + '.' + fl('NotFound') + ')) {') +
-      line(5, '    ' + kw('return') + ' { ' + prop('status') + ': ' + num('404') + ', ' + prop('userId') + ': e.data.userId };') +
-      line(6, '  } <span class="demo-type-hint" id="hint-4">// ~~~~~~ ' + tp('string') + '</span>') +
+      line(1, kw('const') + ' error = ' + fl('fromProblemDetails') + '(') +
+      line(2, '  body, SignupErrors);') +
+      line(3, '') +
+      line(4, kw('if') + ' (error._tag === ' + str("'Signup.EmailTaken'") + ') {') +
+      line(5, '  ' + fn('show') + '(error.data.email); <span class="demo-type-hint" id="hint-4">// ' + tp('string') + '</span>') +
+      line(6, '  ' + fn('show') + '(error.data.<span class="demo-squiggly" id="squig-4">userId</span>);') +
       line(7, '}') +
-      '<div class="demo-gutter-pulse" id="pulse-4"></div>'
+      '<div class="demo-tooltip" id="tip-4"><span class="tooltip-icon">⚠</span> <span class="tooltip-rule">ts(2339)</span> Property \'userId\' does not exist</div>'
     );
   }
 
@@ -88,7 +91,7 @@
     el.innerHTML =
       '<div class="demo-tab-bar">' +
         '<span class="demo-tab-icon">TS</span>' +
-        '<span class="demo-tab-label">user-service.ts</span>' +
+        '<span class="demo-tab-label" id="demo-tab-label">errors.ts</span>' +
       '</div>' +
       '<div class="demo-code-area">' +
         '<div class="demo-act" id="act-1">' + buildAct1() + '</div>' +
@@ -98,10 +101,9 @@
       '</div>' +
       '<div class="demo-caption" id="demo-caption"></div>' +
       '<div class="demo-steps">' +
-        '<button class="demo-step is-active" data-act="0"></button>' +
-        '<button class="demo-step" data-act="1"></button>' +
-        '<button class="demo-step" data-act="2"></button>' +
-        '<button class="demo-step" data-act="3"></button>' +
+        files.map(function (file, i) {
+          return '<button type="button" class="demo-step" aria-label="Step ' + (i + 1) + ': ' + file + '"></button>';
+        }).join('') +
       '</div>';
 
     // Bind step dot clicks
@@ -131,22 +133,32 @@
     var el = document.getElementById('demo-caption');
     if (el) el.innerHTML = captions[index];
 
+    var label = document.getElementById('demo-tab-label');
+    if (label) label.textContent = files[index];
+
     // Update step dots
     var dots = document.querySelectorAll('.demo-step');
     for (var i = 0; i < dots.length; i++) {
       dots[i].classList.toggle('is-active', i === index);
+      dots[i].setAttribute('aria-pressed', String(i === index));
     }
   }
 
   function showAct(actId, captionIndex) {
     var acts = document.querySelectorAll('.demo-act');
-    for (var i = 0; i < acts.length; i++) acts[i].classList.remove('is-active');
+    for (var i = 0; i < acts.length; i++) {
+      acts[i].classList.remove('is-active');
+      acts[i].setAttribute('aria-hidden', 'true');
+    }
 
     var els = document.querySelectorAll('.demo-squiggly, .demo-tooltip, .demo-gutter-pulse, .demo-type-hint');
     for (var i = 0; i < els.length; i++) els[i].classList.remove('is-visible');
 
     var target = document.getElementById(actId);
-    if (target) target.classList.add('is-active');
+    if (target) {
+      target.classList.add('is-active');
+      target.removeAttribute('aria-hidden');
+    }
 
     setCaption(captionIndex);
   }
@@ -156,68 +168,36 @@
     if (el) el.classList.add('is-visible');
   }
 
-  function runDemoLoop() {
-    clearAllTimers();
+  // What appears in each act once its code has been read
+  var decorations = [
+    ['pulse-1'],
+    ['pulse-2'],
+    ['squig-3', 'squig-3b', 'tip-3'],
+    ['hint-4', 'squig-4', 'tip-4']
+  ];
+  var ACT_LENGTH = 4500;
 
-    // Act 1: raw throw → squiggly appears
-    showAct('act-1', 0);
-    schedule(function () {
-      show('squig-1');
-      show('tip-1');
-    }, 800);
-
-    // Act 2: the fix
-    schedule(function () {
-      showAct('act-2', 1);
-      schedule(function () { show('pulse-2'); }, 400);
-    }, 4000);
-
-    // Act 3: uncovered catch
-    schedule(function () {
-      showAct('act-3', 2);
-      schedule(function () {
-        show('squig-3');
-        show('squig-3b');
-        show('tip-3');
-      }, 800);
-    }, 7500);
-
-    // Act 4: typed catch
-    schedule(function () {
-      showAct('act-4', 3);
-      schedule(function () {
-        show('hint-4');
-        show('pulse-4');
-      }, 500);
-    }, 11500);
-
-    // Loop
-    schedule(function () { runDemoLoop(); }, 15500);
+  function playAct(index) {
+    showAct('act-' + (index + 1), index);
+    schedule(function () { decorations[index].forEach(show); }, 800);
   }
 
+  function runDemoLoop(from) {
+    clearAllTimers();
+    playAct(from);
+    schedule(function () { runDemoLoop((from + 1) % files.length); }, ACT_LENGTH);
+  }
+
+  // Choosing a step stops the loop: the reader is in control from then on
   function jumpTo(index) {
     clearAllTimers();
-    var acts = ['act-1', 'act-2', 'act-3', 'act-4'];
-    showAct(acts[index], index);
-
-    // Show the decorations for this act after a beat
-    schedule(function () {
-      if (index === 0) { show('squig-1'); show('tip-1'); }
-      if (index === 2) { show('squig-3'); show('squig-3b'); show('tip-3'); }
-      if (index === 1) { show('pulse-2'); }
-      if (index === 3) { show('hint-4'); show('pulse-4'); }
-    }, 400);
-
-    // Resume auto-play after a long pause
-    schedule(function () { runDemoLoop(); }, 8000);
+    playAct(index);
   }
-
-  window.restartDemo = function () {
-    clearAllTimers();
-    runDemoLoop();
-  };
 
   // Init
   var editor = buildEditor();
-  if (editor) runDemoLoop();
+  if (editor) {
+    if (window.matchMedia('(prefers-reduced-motion: reduce)').matches) playAct(0);
+    else runDemoLoop(0);
+  }
 })();

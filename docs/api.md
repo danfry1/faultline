@@ -1,0 +1,82 @@
+# API reference
+
+Everything is exported from `faultline`, except the [test helpers](./testing.md).
+
+## Error Definition
+
+| Export | Description |
+|---|---|
+| `defineError(def)` | Create a single error factory |
+| `defineErrors(namespace, defs)` | Create a group of error factories under a namespace |
+| `Infer<T>` | Extract the error type from a factory or group |
+| `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
+| `ErrorOutput` | Symbol key for error type extraction |
+
+## Result
+
+| Export | Description |
+|---|---|
+| `ok(value)` | Create a success result |
+| `err(error)` | Create a failure result |
+| `isOk(result)` / `isErr(result)` | Type guard narrowing |
+
+## Result Methods
+
+| Method | Description |
+|---|---|
+| `.map(fn)` | Transform the success value |
+| `.mapErr(fn)` | Transform the error |
+| `.andThen(fn)` | Chain to another Result-returning function |
+| `.catchTag(tag, fn)` | Recover from a specific error tag |
+| `.match(handlers)` | Pattern match on success/failure |
+| `.tap(fn)` / `.tapError(fn)` | Side effects without changing the result |
+| `.withContext(frame)` | Add a context frame to the error |
+| `.unwrap()` | Extract value or throw |
+| `.unwrapOr(fallback)` | Extract value or use fallback |
+| `.toJSON()` | Serialize; the error is made JSON-safe, the value is passed through |
+
+## Composition
+
+| Export | Description |
+|---|---|
+| `gen(function* () { … })` | Run fallible steps in sequence; `yield*` unwraps or stops |
+| `flattenErrors(error)` | List the members of a combined error, or the error itself |
+| `transaction(run)` | Run a database transaction that rolls back on an err |
+| `all(results)` | Collect every value, or every error as `System.Combined` |
+
+## Error Handling
+
+| Export | Description |
+|---|---|
+| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
+| `throws(errors, fn)` | Declare which errors an async function throws |
+| `narrowError(e, groups)` | Type-narrow a caught value against error groups |
+| `isAppError(e)` | Type guard for `AppError` |
+| `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |
+
+## Boundaries
+
+| Export | Description |
+|---|---|
+| `defineBoundary({ name, from, map })` | Create an exhaustive error mapping between layers |
+
+## Serialization
+
+| Export | Description |
+|---|---|
+| `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
+| `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
+| `deserializeError(data)` | Restore from serialized form |
+| `serializeResult(result)` | Serialize a `Result` |
+| `deserializeResult(data)` | Restore from serialized form |
+
+## Configuration
+
+| Export | Description |
+|---|---|
+| `configureErrors(options)` | Set global stack capture and redaction paths |
+| `getErrorConfig()` | Read current config (frozen) |
+| `resetErrorConfig()` | Reset to defaults (useful in tests) |

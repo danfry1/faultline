@@ -3,3 +3,4 @@ dist
 out
 *.tsbuildinfo
 .claude/
+website/docs/
