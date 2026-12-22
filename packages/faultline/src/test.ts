@@ -31,6 +31,8 @@ function preview(value: unknown): string {
 }
 
 function describe(thrown: unknown): string {
+  const definition = getFactoryMeta(thrown);
+  if (definition) return `the definition of ${definition.tag}, which was not called`;
   if (!isAppError(thrown)) return thrown instanceof Error ? String(thrown) : preview(thrown);
   const { data } = thrown.toJSON();
   return [

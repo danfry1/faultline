@@ -6,7 +6,7 @@
 import {
   all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, toResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, narrowError, serializeResult,
-  type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
+  type AppError, type Infer, type InferReceived, type Result, type ResultOk, type UnexpectedError,
 } from '../src/index';
 
 type Equal<A, B> =
@@ -555,3 +555,9 @@ declare const maybeAsync: () => number | Promise<number>;
 attempt(maybeAsync);
 export const genericResponse = <T, E extends AppError>(result: Result<T, E>) => toResponse(result);
 export const genericClientResult = <T, E extends AppError>(result: Result<T, E>) => toClientResult(result);
+
+export const fromPromise = Promise.resolve(1).then(ok);
+// An overload for `ok()` would make this `unknown`
+export type _ok = [
+  Expect<Equal<typeof fromPromise, Promise<ResultOk<number>>>>,
+];

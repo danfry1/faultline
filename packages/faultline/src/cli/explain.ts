@@ -1,6 +1,7 @@
 import { readFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { styleText } from 'node:util';
+import { COMBINED } from './analyze';
 import type { ErrorEntry, FunctionEntry, Location, Overview } from './analyze';
 
 /** The errors that someone may mean by a tag, a code from a log, or a part of either. The best match only, if there is one. */
@@ -83,8 +84,10 @@ function renderPath(steps: ReadonlyMap<string, Step>, bold: (text: string) => st
   return lines;
 }
 
-function whatClientsGet({ status, visible, exposed, sentBy }: ErrorEntry): string {
-  const response = visible
+function whatClientsGet({ tag, status, visible, exposed, sentBy }: ErrorEntry): string {
+  const response = tag === COMBINED
+    ? 'Each error in it, as it is sent on its own, unless one of them is hidden. The status is the one they share, or else 400 or 500'
+    : visible
     ? `HTTP ${status}, with ${['its code', 'the message', ...exposed.map((field) => `\`${field}\``)].join(', ')}`
     : `HTTP ${status !== undefined && status >= 500 && status < 600 ? status : 500}, and nothing about the error`;
   return sentBy.length > 0 ? response : `${response}, if it is sent to them. No function here does that`;
@@ -112,7 +115,7 @@ export function renderExplanation(error: ErrorEntry, { functions, boundaries, pr
     `${bold(tag)}${code ? `  ${code}` : ''}`,
     dim(definedAt ? `Defined at ${definedAt.file}:${definedAt.line}` : 'Defined by faultline or a library'),
     ...section('Clients get', [`  ${whatClientsGet(error)}`]),
-    ...section('Created', error.createdAt.length > 0 ? error.createdAt.map(quote) : ['  Nowhere in this project']),
+    ...section('Created', error.createdAt.length > 0 ? error.createdAt.map(quote) : [definedAt ? '  Nowhere in this project' : '  By faultline or a library']),
     ...section('Path, from where it starts to where it ends', renderPath(stepsOf(error, functions), bold, dim)),
     ...section('Handled by name', error.handledAt.length > 0 ? error.handledAt.map(quote) : ['  Nowhere in this project']),
     ...section('Mapped by a boundary', mapped),

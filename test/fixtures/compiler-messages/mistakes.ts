@@ -59,6 +59,9 @@ defineErrors('A', { B: { status: 400, message: (d: { x: number }) => String(d.x)
 //! 'the check for this field is': "string[]?"
 defineErrors('A', { B: { status: 400, message: (d: { x?: string[] }) => String(d.x), expose: { x: 'string[]' } } });
 
+//! 'add these values to the list': "c"
+defineErrors('A', { B: { status: 400, message: (d: { x: 'a' | 'b' | 'c' }) => d.x, expose: { x: ['a', 'b'] } } });
+
 //! 'no name describes this type: use a type guard or a schema'
 defineErrors('A', { B: { status: 400, message: (d: { x: Date }) => String(d.x), expose: { x: 'string' } } });
 

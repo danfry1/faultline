@@ -61,7 +61,7 @@ declare function findUser(id: string): Promise<Result<User, Infer<typeof UserErr
 /** The same, but it throws */
 declare function loadUser(id: string): Promise<User>;
 declare function loadCart(id: string): Promise<Result<Cart, Infer<typeof CartErrors.NotFound>>>;
-declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors>>>;
+declare function chargeCard(user: User, total: number, signal?: AbortSignal): Promise<Result<Charge, Infer<typeof PaymentErrors>>>;
 declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;

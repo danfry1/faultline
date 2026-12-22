@@ -207,6 +207,8 @@ const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
 
 /** Functions of faultline that turn an error into what a client gets. */
 const SENDS = new Set(['toErrorResponse', 'toResponse', 'toProblemDetails', 'toClientResult']);
+/** The error that `all` makes. */
+export const COMBINED = 'System.Combined';
 const TAKES_RESULT = new Set(['toResponse', 'toClientResult']);
 
 /** Whether this declares a function under a name that others can call. */
@@ -528,6 +530,8 @@ export function analyzeProject(directory: string): Overview {
     for (const entry of entries) entry.name += ` (${entry.file}${sameFile ? `:${entry.line}` : ''})`;
   }
 
+  addAnswered();
+
   eachNode((node, checker) => {
     const callee = calleeName(node);
     if (callee === 'defineError' || callee === 'defineErrors') return false;
@@ -542,7 +546,7 @@ export function analyzeProject(directory: string): Overview {
         addCreation(node, output, checker);
       } else {
         addCall(node, node.expression, checker);
-        addGiven(node, checker);
+        if (callee === 'all') addCombined(node, checker);
         // `ids.map(load)` calls `load` too
         const [callback] = node.arguments;
         if (callback && callee && PASSES_ON.has(callee) && isReference(callback)) addCall(node, callback, checker);
@@ -713,6 +717,28 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
+  /**
+   * Finds what functions send, and then the functions like `const show = withErrors(async …)`, where
+   * `withErrors` sends the errors. They are treated as routes: `withErrors` gets what they throw.
+   */
+  function addAnswered(): void {
+    const wrapped: { id: string; value: TS.CallExpression; outer: string; checker: Checker }[] = [];
+    eachNode((node, checker) => {
+      if (ts.isCallExpression(node)) addGiven(node, checker);
+      const value = (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) && node.initializer
+        ? unwrap(node.initializer) : undefined;
+      const outer = value && ts.isCallExpression(value) && functions.has(idOf(node)) && !routes.has(idOf(node))
+        ? resolveFunction(value.expression, checker) : undefined;
+      if (outer) wrapped.push({ id: idOf(node), value: value as TS.CallExpression, outer, checker });
+      return undefined;
+    });
+    for (const { id, value, outer, checker } of wrapped) {
+      if (!sends(outer) || functionsIn(value, checker).length === 0) continue;
+      routes.set(id, []);
+      wrappers.set(id, [outer]);
+    }
+  }
+
   /** The function that a file exports, which is called `name` from now on. */
   function exportedFunction(node: TS.Node, name: string, checker: Checker): string | undefined {
     const rename = (id: string): string => {
@@ -849,6 +875,11 @@ export function analyzeProject(directory: string): Overview {
       errorEntry(tag).createdAt.push(placeOf(call));
       around?.creates.add(tag);
     }
+  }
+
+  /** `all(results)` creates an error of faultline's own if it can fail. */
+  function addCombined(call: TS.CallExpression, checker: Checker): void {
+    if (failureTags(checker, checker.getTypeAtLocation(call)).includes(COMBINED)) errorEntry(COMBINED).createdAt.push(placeOf(call));
   }
 
   /** Records the errors in the arguments of `call`, as in `toErrorResponse(error)`, `respond(error)` or `send(result)`. */
@@ -1074,6 +1105,11 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
+  // What implements an interface may be in a test, or in another project
+  const promised = new Set([...functions].flatMap(([id, { entry }]) => {
+    const node = declarations.get(id);
+    return node && (ts.isMethodSignatureDeclaration(node) || ts.isPropertySignatureDeclaration(node)) ? entry.errors : [];
+  }));
   const defined = [...errors.values()].filter((error) => error.definedAt);
   for (const error of defined) {
     const { tag, code, definedAt } = error;
@@ -1086,7 +1122,7 @@ export function analyzeProject(directory: string): Overview {
     if (sender && error.status === undefined) {
       problems.push({ severity: 'warning', code: 'sent-without-status', message: `${tag} has no status, so clients of ${sender} get a bare 500.`, ...definedAt });
     }
-    if (error.createdAt.length === 0) {
+    if (error.createdAt.length === 0 && !promised.has(tag)) {
       problems.push({ severity: 'warning', code: 'unused-error', message: `${tag} is defined but never created.`, ...definedAt });
     }
   }

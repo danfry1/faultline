@@ -85,16 +85,18 @@ describe('faultline', () => {
     };
 
     expect(destinations('Order.Missing')).toEqual({
-      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'wholeResult', 'genericResult', 'asResponse', 'sendsAnother'],
-      endsIn: ['ownFunction', 'onlyDescribed', 'logged'],
+      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'wholeResult', 'genericResult', 'asResponse', 'withErrors', 'sendsAnother'],
+      endsIn: ['onlyLogged', 'ownFunction', 'onlyDescribed', 'logged'],
     });
     expect(destinations('Order.Closed')).toEqual({
-      sentBy: ['direct', 'ownError', 'throughHelpers'], endsIn: ['logged', 'sendsAnother'],
+      sentBy: ['direct', 'ownError', 'throughHelpers', 'withErrors'], endsIn: ['onlyLogged', 'logged', 'sendsAnother'],
     });
     expect(functions.find(({ name }) => name === 'checkBoth')?.errors).toEqual(['Order.Missing', 'System.Combined']);
     expect(problems).toEqual([expect.objectContaining({
       code: 'sent-without-status', message: 'Order.Internal has no status, so clients of direct get a bare 500.', line: 7,
-    })]);
+    }),
+    // `Payment.Declined` is what a method of an interface fails with, so something may create it
+    expect.objectContaining({ code: 'unused-error', message: 'Payment.Forgotten is defined but never created.' })]);
   });
 
   test('knows where errors of faultline itself are handled', () => {
@@ -290,6 +292,8 @@ Handled by name
   test('explains what becomes of an error, and what is wrong with it', () => {
     const explain = (error: string, app: string): string => faultline('explain', error, fixture(app)).stdout;
     expect(explain('Order.Internal', 'sending-app')).toContain('HTTP 500, and nothing about the error\n');
+    expect(explain('Combined', 'sending-app')).toContain('get\n  Each error in it, as it is sent on its own');
+    expect(explain('Combined', 'sending-app')).toContain('=> all([check(a), check(b)]);');
     expect(explain('Order.Internal', 'sending-app')).toContain('Problems\n  Order.Internal has no status');
     expect(explain('Feed.Down', 'passing-app')).toContain('├ awaited index.ts:18  lets it through, and does not declare it');
     expect(explain('User.NotFound', 'sample-app')).toContain('Mapped by a boundary\n  domain-to-http: User.NotFound → Http.NotFound');
