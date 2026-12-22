@@ -135,12 +135,12 @@ type TagsWithoutStatus<E> = unknown extends E
 type LacksStatus<E> = IsAny<E> extends true ? false : [TagsWithoutStatus<E>] extends [never] ? false : true;
 
 /**
- * Rejects an error whose type shows it was defined without a status. A generic function does not
+ * `Param`, unless the type of an error shows it was defined without a status. A generic function does not
  * show that, so there it passes. See `Includes` for why the condition is written this way.
  */
-export type RequireStatus<E> = [LacksStatus<E>] extends [true]
+export type RequireStatus<E, Param = E> = [LacksStatus<E>] extends [true]
   ? { readonly 'add a status to the definition of': TagsWithoutStatus<E> }
-  : unknown;
+  : Param;
 
 /**
  * Converts any thrown value into a response body that is safe to send to a client.
@@ -169,7 +169,7 @@ export type RequireStatus<E> = [LacksStatus<E>] extends [true]
  * ```
  */
 export function toProblemDetails<E>(
-  thrown: NotResult<E, E & RequireStatus<E>>,
+  thrown: NotResult<E, RequireStatus<E>>,
   options: ProblemDetailsOptions = {},
 ): ProblemDetails {
   const error = fromUnknown(thrown as unknown);

@@ -32,19 +32,18 @@ async function handler(request: Request): Promise<Response> {
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
 - A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
 
-If your functions return Results, one helper can send them all:
+If your functions return Results, `toResponse` sends either outcome:
 
 ```ts
-import { toErrorResponse, type AppError, type Result } from 'faultline';
+import { toResponse } from 'faultline';
 
-const send = (result: Result<unknown, AppError>): Response =>
-  result.match({
-    ok: (value) => Response.json(value),
-    _: (error) => toErrorResponse(error),
-  });
+async function handlePost(request: Request): Promise<Response> {
+  const result = await createUser(await request.formData());
+  return toResponse(result, { status: 201 });
+}
 ```
 
-The compiler does not see which errors arrive in such a function, so it cannot report a forgotten status there. [`npx faultline check`](./command-line.md) does.
+The value is sent as JSON, as it is, and an error as `toErrorResponse` sends it. `status` and `headers` are for the value only, so an error is never cached by accident. A value of `undefined` makes an empty 204. To log the errors, put `.tapError((error) => logger.error(error.toJSON()))` before it.
 
 > **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes. `Response.json(error)` and `Response.json(result)` send the same. The [`no-leaked-error`](./linting.md#no-leaked-error) lint rule reports them.
 

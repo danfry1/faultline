@@ -34,6 +34,7 @@ Errors keep their type from the code that creates them to the browser that shows
 
 - A definition lists the `data` fields that clients may see in `expose`, with a check for each. The other fields stay on the server.
 - `toErrorResponse` and `toProblemDetails` turn any thrown value into a response that is safe to send, in the RFC 9457 format. `fromErrorResponse` and `fromProblemDetails` restore the typed error.
+- `toResponse` turns a `Result` into a response, with its value as JSON or its error.
 - `fetchResult` calls `fetch` and returns a `Result` with the checked body or the typed error.
 - `toClientResult` and `fromClientResult` do the same for server actions, RPC calls and messages.
 - `errorResponses` from `faultline/openapi` makes the error responses of an OpenAPI document.

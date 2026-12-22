@@ -85,8 +85,8 @@ describe('faultline', () => {
     };
 
     expect(destinations('Order.Missing')).toEqual({
-      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'wholeResult', 'genericResult', 'sendsAnother'],
-      endsIn: ['onlyDescribed', 'logged'],
+      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'wholeResult', 'genericResult', 'asResponse', 'sendsAnother'],
+      endsIn: ['ownFunction', 'onlyDescribed', 'logged'],
     });
     expect(destinations('Order.Closed')).toEqual({
       sentBy: ['direct', 'ownError', 'throughHelpers'], endsIn: ['logged', 'sendsAnother'],
