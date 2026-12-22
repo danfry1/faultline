@@ -1,6 +1,6 @@
 import { existsSync, readdirSync, statSync } from 'node:fs';
 import * as path from 'node:path';
-import type { API, Checker, CreateSnapshotParams, Project, RawCompilerOptions, Snapshot } from '@typescript/native/sync';
+import type { API, APIRequestGenerator, Checker, CreateSnapshotParams, Project, RawCompilerOptions, Snapshot } from '@typescript/native/sync';
 import type { SourceFile } from '@typescript/native/ast';
 import { ts } from './compiler';
 
@@ -49,6 +49,9 @@ const compiler = (): API => (api ??= new ts.API());
 // refuses to start another process (ENOMEM). When the plugin loads, there is still room.
 // Not in Bun, which cannot run the compiler.
 if (process.platform === 'linux' && !process.versions.bun) compiler();
+
+/** Answers questions about types with as few messages to the compiler as possible. */
+export const ask = <T>(questions: readonly APIRequestGenerator<T>[]): T[] => compiler().batch(...questions);
 
 /** Replaces the snapshot. Projects that did not change are carried over to the new one. */
 function update(change: CreateSnapshotParams): Snapshot {
