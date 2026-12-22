@@ -79,8 +79,15 @@ export type CheckedFields<Data, Fields> = {
   readonly [K in keyof Fields]: K extends keyof Data ? ChecksFor<Data[K], Fields[K]> : never;
 };
 
-/** Copies the exposed fields. Used on the server, where `source` is already JSON-safe. */
-export function pickFields(source: unknown, fields: ExposedFields): Record<string, unknown> {
+/**
+ * Copies the exposed fields, or `undefined` if none are listed. Used on the server, where
+ * `source` is already JSON-safe.
+ */
+export function pickFields(
+  source: unknown,
+  fields: ExposedFields,
+): Record<string, unknown> | undefined {
+  if (Object.keys(fields).length === 0) return undefined;
   const picked: Record<string, unknown> = {};
   for (const key of Object.keys(fields)) {
     if (hasOwn(source, key)) setOwn(picked, key, safeGet(source, key));
@@ -89,11 +96,12 @@ export function pickFields(source: unknown, fields: ExposedFields): Record<strin
 }
 
 export type FieldsResult =
-  | { readonly data: Record<string, unknown> }
+  | { readonly data: Record<string, unknown> | undefined }
   | { readonly invalid: string };
 
 /** Checks and copies the exposed fields of a received value. Never throws. */
 export function readFields(source: unknown, fields: ExposedFields): FieldsResult {
+  if (Object.keys(fields).length === 0) return { data: undefined };
   const data: Record<string, unknown> = {};
   for (const [key, check] of Object.entries(fields)) {
     // Own keys only, so a missing 'constructor' does not resolve to Object.prototype

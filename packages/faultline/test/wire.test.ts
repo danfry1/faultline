@@ -52,11 +52,49 @@ describe('toProblemDetails with expose', () => {
     }
   });
 
-  test('a server error stays opaque even if a cast forces expose onto it', () => {
-    const Forced = defineErrors('F', {
-      Down: { status: 503 as number, message: (d: { host: string }) => d.host, expose: { host: 'string' } },
+  test('expose lets a client see a server error, but only what it lists', () => {
+    const Service = defineErrors('Service', {
+      Busy: {
+        status: 503,
+        message: (d: { retryAfter: number; host: string }) => `Try again in ${d.retryAfter}s`,
+        expose: { retryAfter: 'number' },
+      },
+      Updating: { status: 503, message: (_: { host: string }) => 'Back at 6pm', expose: {} },
+      Closed: { status: 503, message: 'Closed for the season', expose: {} },
+      Hidden: { status: 503, message: (d: { host: string }) => d.host },
     });
-    expect(JSON.stringify(send(Forced.Down({ host: 'db.internal' })))).not.toContain('db.internal');
+    const host = 'db.internal';
+
+    expect(send(Service.Busy({ retryAfter: 5, host }))).toEqual({
+      type: 'about:blank', title: 'Service Unavailable', status: 503,
+      code: 'SERVICE_BUSY', detail: 'Try again in 5s', data: { retryAfter: 5 },
+    });
+    expect(send(Service.Updating({ host }))).toEqual({
+      type: 'about:blank', title: 'Service Unavailable', status: 503,
+      code: 'SERVICE_UPDATING', detail: 'Back at 6pm',
+    });
+    expect(fromProblemDetails(send(Service.Updating({ host })), Service)).toMatchObject({
+      _tag: 'Service.Updating', status: 503, message: 'Back at 6pm', data: undefined,
+    });
+    expect(fromProblemDetails(send(Service.Closed()), Service)).toMatchObject({
+      _tag: 'Service.Closed', message: 'Closed for the season',
+    });
+
+    const both = (...errors: AppError[]) => {
+      const result = all(errors.map((error) => err(error)));
+      return send((result as { error: AppError }).error);
+    };
+    expect(both(Service.Closed(), Errors.Taken({ email: 'a@b.c', existingUserId: '1' }))).toMatchObject({
+      status: 500, errors: [{ code: 'SERVICE_CLOSED' }, { code: 'SIGNUP_TAKEN' }],
+    });
+    expect(both(Service.Closed(), Service.Hidden({ host }))).toEqual({
+      type: 'about:blank', title: 'Service Unavailable', status: 503,
+    });
+  });
+
+  test('expose does not reveal an error whose status is not a 4xx or 5xx', () => {
+    const { Moved } = defineErrors('F', { Moved: { status: 302 as number, message: 'secret', expose: {} } });
+    expect(send(Moved())).toEqual({ type: 'about:blank', title: 'Internal Server Error', status: 500 });
   });
 
   test('redaction still applies to exposed fields', () => {
