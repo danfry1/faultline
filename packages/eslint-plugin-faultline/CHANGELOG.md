@@ -1,5 +1,11 @@
 # eslint-plugin-faultline
 
+## 0.3.1
+
+### Patch Changes
+
+- 24b449d: npm installs the plugin again next to an older `typescript`, with TypeScript 7 as `@typescript/native`, which is the documented setup for typescript-eslint. The optional `typescript` peer dependency of 0.3.0 made npm refuse.
+
 ## 0.3.0
 
 ### Minor Changes
