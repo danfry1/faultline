@@ -1,6 +1,6 @@
 {
   "name": "faultline",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "description": "Typed errors for TypeScript, from the database to the browser.",
   "author": "Daniel Fry",
   "license": "MIT",
