@@ -684,6 +684,7 @@ npx faultline                       # the whole project, in the terminal
 npx faultline --html errors.html    # the same as a page, with a diagram per error
 npx faultline check                 # problems only; fails CI if there are errors
 npx faultline diff main             # what this branch changes
+npx faultline explain User.NotFound # all about one error
 ```
 
 ```
@@ -696,6 +697,8 @@ Booking errors.ts
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+`explain` takes a tag, or a code from your logs, and shows the code that creates the error, the path it takes, what clients get and who handles it.
 
 `diff` shows what a branch changes for callers and clients, which is easy to miss in a code review:
 

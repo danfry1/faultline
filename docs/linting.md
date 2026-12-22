@@ -109,6 +109,7 @@ npx faultline                       # the whole project, in the terminal
 npx faultline --html errors.html    # the same as a page, with a diagram per error
 npx faultline check                 # problems only; fails CI if there are errors
 npx faultline diff main             # what this branch changes
+npx faultline explain User.NotFound # all about one error
 ```
 
 ```
@@ -121,6 +122,36 @@ Booking errors.ts
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that let a thrown error through without saying so: wrap them in `throws`. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+### Look up one error
+
+When an error turns up in the logs, `npx faultline explain` tells its story. It takes the tag, the code, or a part of either:
+
+```
+$ npx faultline explain BOOKING_SOLD_OUT
+
+Booking.SoldOut  BOOKING_SOLD_OUT
+Defined at errors.ts:16
+
+Clients get
+  HTTP 409, with its code, the message, `seatsLeft`
+
+Created
+  store.ts:29
+    return err(BookingErrors.SoldOut({ eventId, seatsLeft: event.seats_left }));
+
+Path, from where it starts to where it ends
+  openStore.hold store.ts:16  creates it
+  └ openStore.reserve store.ts:40
+    └ book service.ts:20
+      └ serve server.ts:6  sends it to clients
+  createBooking client.ts:7  gets it from a response, or from code that does not declare it
+  └ submit client.ts:16  handles it
+
+Handled by name
+  client.ts:24
+    case 'Booking.SoldOut': form.fields.seats = `Only ${e.data.seatsLeft} left`; break;
+```
 
 ### Review what a branch changes
 

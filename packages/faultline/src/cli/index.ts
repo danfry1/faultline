@@ -12,6 +12,8 @@ with it, and where it is handled.
   faultline check [path]        Report problems, and exit with 1 if there are errors
   faultline diff [ref] [path]   Show how errors changed since the branch left ref,
                                 such as main. Without it, since the last commit
+  faultline explain <error> [path]
+                                Show all about one error, by its tag or its code
 
 Options:
   --html <file>   Write the overview as a page to open in a browser
@@ -19,21 +21,24 @@ Options:
   --help          Show this
 `;
 
-type Command = 'overview' | 'check' | 'diff';
+const COMMANDS = ['check', 'diff', 'explain'] as const;
+type Command = 'overview' | (typeof COMMANDS)[number];
 
-function readArgs(): { command: Command; ref: string; cwd: string; json: boolean; html: string | undefined } | undefined {
+function readArgs(): { command: Command; ref: string; error: string; cwd: string; json: boolean; html: string | undefined } | undefined {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
     options: { html: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
   });
   if (values.help) return undefined;
   const [first] = positionals;
-  const command = first === 'check' || first === 'diff' ? first : 'overview';
+  const command = COMMANDS.find((name) => name === first) ?? 'overview';
   const rest = command === 'overview' ? positionals : positionals.slice(1);
   const ref = (command === 'diff' ? rest.shift() : undefined) ?? 'HEAD';
+  const error = (command === 'explain' ? rest.shift() : undefined) ?? '';
+  if (command === 'explain' && !error) throw new Error('Which error? For example: faultline explain User.NotFound');
   const [target = '.', extra] = rest;
   if (extra) throw new Error(`Unexpected argument: ${extra}`);
-  return { command, ref, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
+  return { command, ref, error, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
 }
 
 async function main(): Promise<void> {
@@ -81,6 +86,19 @@ async function main(): Promise<void> {
           : renderProblems(problems, color),
     );
     if (problems.some(({ severity }) => severity === 'error')) process.exitCode = 1;
+  } else if (args.command === 'explain') {
+    const { findErrors, renderExplanation } = await import('./explain');
+    const [error, ...others] = findErrors(overview.errors, args.error);
+    if (!error || others.length > 0) {
+      console.error(
+        error
+          ? `Several errors match "${args.error}":\n${[error, ...others].map(({ tag }) => `  ${tag}`).join('\n')}`
+          : `No error matches "${args.error}". Run \`faultline\` to see them all.`,
+      );
+      process.exitCode = 2;
+    } else {
+      console.log(args.json ? JSON.stringify(error, null, 2) : renderExplanation(error, overview, args.cwd, color));
+    }
   } else if (args.html) {
     const { renderPage } = await import('./render-html');
     writeFileSync(args.html, renderPage(overview, path.basename(args.cwd)));
