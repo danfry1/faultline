@@ -43,6 +43,7 @@ Errors keep their type from the code that creates them to the browser that shows
 - `gen` runs several steps as straight-line code, stops at the first error and infers the errors of all of them.
 - `throws` declares the errors of a function that throws, and infers everything else.
 - `attempt` and `attemptAsync` keep the errors listed in `errors`. `mapUnknown` may return `undefined` for a throw it does not recognize.
+- `retry` runs a function again when it fails with one of the errors you name. Naming one that it never returns does not compile.
 - `transaction` rolls a database transaction back when its work returns an `err`.
 - `boundary.try(error)` returns a `Result` where the boundary would throw.
 - `flattenErrors` lists the members of a combined error, so that one handler per tag covers both.

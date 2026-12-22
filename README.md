@@ -56,7 +56,7 @@ if (!response.ok) {
 
 Reading `error.data.existingUserId` there does not compile, because the server never sends it.
 
-No dependencies, no runtime to adopt, about 7 KB minified and gzipped if you use all of it. For the whole path in one small app, see [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking).
+No dependencies, no runtime to adopt, under 8 KB minified and gzipped if you use all of it. For the whole path in one small app, see [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking).
 
 **[Read the documentation](https://danfry1.github.io/faultline/)**
 
@@ -81,7 +81,7 @@ You can adopt one layer at a time, and keep `throw` and `catch` for as long as y
 
 **vs. neverthrow.** neverthrow gives you a `Result` type and leaves the errors to you: you design them, map them to responses, and parse them in the client. Faultline covers those too, and you can adopt it without giving up `throw`. neverthrow accepts any value as an error, where faultline requires a defined one, and it is smaller. [Migration guide](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-neverthrow.md).
 
-**vs. better-result.** The closest in spirit: tagged errors, generators, and codecs for sending Results between services. It is smaller, and has retries built in. Faultline adds what surrounds the Result: HTTP problem responses, transactions, lint rules, and typed errors for functions that throw.
+**vs. better-result.** The closest in spirit: tagged errors, generators, and codecs for sending Results between services. It is smaller. Faultline adds what surrounds the Result: HTTP problem responses, transactions, lint rules, and typed errors for functions that throw.
 
 **vs. Effect.** Effect also carries typed errors from server to client, along with dependency injection, concurrency, retries and streaming. It is far more capable, and it is a way of writing the whole program. Faultline only does errors, in ordinary `async` functions.
 
@@ -411,6 +411,21 @@ Read the body inside the same call, as above. `fetch` resolves as soon as the he
 
 Aborting stops the wait, not the work. Hand the signal to whatever does the work, or a cancelled call can still commit its write.
 
+### Try Again
+
+Some failures go away by themselves. `retry` runs the function again, but only for the errors you name:
+
+```ts
+import { retry } from 'faultline';
+
+const charge = await retry(() => chargeCard(user, cart.total), { on: PaymentErrors.Unavailable });
+// the type that chargeCard returns
+```
+
+A declined card comes back at once. Naming an error that `chargeCard` never returns does not compile.
+
+It waits longer each time, and takes `attempts`, `delay` and a `signal`. [More about retries](https://github.com/danfry1/faultline/blob/main/docs/results.md#try-again).
+
 ### Several Steps
 
 Async functions that can fail return `Promise<Result>`. There is no separate async type to learn. Use early returns, as in Stage 3, or `gen` when there are more than a couple of steps:
@@ -427,7 +442,7 @@ const checkout = (userId: string, cartId: string) =>
     const charge = yield* await chargeCard(user, cart.total);
     return { user, charge };
   });
-// Promise<Result<{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined>>
+// Promise<Result<{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined | Payment.Unavailable>>
 ```
 
 `yield*` unwraps a success and stops at the first error, which `gen` returns. The error types of every step are collected for you. Steps without I/O work the same way with `function*` and no `await`. `finally` blocks run when a step fails.
@@ -776,6 +791,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 |---|---|
 | `gen(function* () { … })` | Run fallible steps in sequence; `yield*` unwraps or stops |
 | `flattenErrors(error)` | List the members of a combined error, or the error itself |
+| `retry(fn, { on, … })` | Run a function again when it fails with one of these errors |
 | `transaction(run)` | Run a database transaction that rolls back on an err |
 | `all(results)` | Collect every value, or every error as `System.Combined` |
 

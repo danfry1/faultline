@@ -12,7 +12,7 @@ All of these are good at what they set out to do. Most give you a way to *return
 | Typed errors across the network | ✗ | ✗ | With schemas | With schemas | ✓ |
 | HTTP error responses | ✗ | ✗ | ✗ | ✓ | ✓ |
 | Transactions that roll back on a returned error | ✗ | ✗ | ✗ | ✓ | ✓ |
-| Retries | ✗ | ✗ | ✓ | ✓ | ✗ |
+| Retries | ✗ | ✗ | ✓ | ✓ | ✓ |
 | Dependency injection, streaming, scheduling | ✗ | ✗ | ✗ | ✓ | ✗ |
 
 Compared with neverthrow 8.2, better-result 3.0 and Effect 4.2.
@@ -32,7 +32,7 @@ The same signup service, with a server and a client part, bundled, minified and 
 
 **vs. neverthrow.** neverthrow gives you a `Result` type and leaves the errors to you: you design them, map them to responses, and parse them in the client. Faultline covers those too, and you can adopt it without giving up `throw`. neverthrow accepts any value as an error, where faultline requires a defined one, and it is smaller. [Migration guide](./migrating-from-neverthrow.md).
 
-**vs. better-result.** The closest in spirit: tagged errors, generators, and codecs for sending Results between services. It is smaller, and has retries built in. Faultline adds what surrounds the Result: HTTP problem responses, transactions, lint rules, and typed errors for functions that throw.
+**vs. better-result.** The closest in spirit: tagged errors, generators, and codecs for sending Results between services. It is smaller. Faultline adds what surrounds the Result: HTTP problem responses, transactions, lint rules, and typed errors for functions that throw.
 
 **vs. Effect.** Effect also carries typed errors from server to client, along with dependency injection, concurrency, retries and streaming. It is far more capable, and it is a way of writing the whole program. Faultline only does errors, in ordinary `async` functions.
 

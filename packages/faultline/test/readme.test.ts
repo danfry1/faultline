@@ -34,7 +34,7 @@ const UserErrors = defineErrors('User', {
   InvalidEmail: { status: 400, message: (data: { email: string; reason: string }) => data.email },
   Unauthorized: { status: 401 },
 });
-const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 } });
+const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 }, Unavailable: { status: 503 } });
 const CartErrors = defineErrors('Cart', { NotFound: { status: 404 }, Empty: { status: 400 } });
 const HttpErrors = defineErrors('Http', { NotFound: { status: 404 } });
 const SignupErrors = defineErrors('Signup', {
@@ -63,7 +63,7 @@ declare function findUser(id: string): Promise<Result<User, Infer<typeof UserErr
 /** The same, but it throws */
 declare function loadUser(id: string): Promise<User>;
 declare function loadCart(id: string): Promise<Result<Cart, Infer<typeof CartErrors.NotFound>>>;
-declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors.Declined>>>;
+declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors>>>;
 declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;

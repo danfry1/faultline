@@ -138,6 +138,15 @@ if (isErr(result)) {
 
 `fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
 
+To try again when the server is down or the connection is lost, look at the status, which is missing if there was no response:
+
+```ts
+const user = await retry(() => fetchResult(`/api/users/${id}`, { errors: UserErrors, data: UserSchema }), {
+  on: (error) =>
+    error._tag === 'System.Unexpected' && [undefined, 502, 503, 504].includes(error.data.status),
+});
+```
+
 `flattenErrors` lists the members of a combined error from `all()`, or the single error, so a form with one problem and a form with five take the same path.
 
 | Check | Accepts |
