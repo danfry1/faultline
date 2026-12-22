@@ -1,7 +1,8 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { isRethrow } from '../utils/catch-clause';
 import { createRule } from '../utils/create-rule';
-import { sourceTags } from '../utils/type-analysis';
+import { canHaveMembers, errorCarrier, sourceTags } from '../utils/type-analysis';
+import type { Question } from '../utils/type-analysis';
 import { getTypeServices } from '../utils/type-services';
 
 type Options = [{ allowAppErrors?: boolean }?];
@@ -18,7 +19,7 @@ type Options = [{ allowAppErrors?: boolean }?];
  * Does NOT allow (still flagged):
  * - Lowercase bare function calls: `doSomething()`, `createError()`
  * - Constructor calls: `new Error(...)`
- * - Literals, variables other than a rethrown catch parameter, etc.
+ * - Literals, and variables that are neither a typed error nor a rethrown catch parameter
  */
 function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
   if (argument.type !== 'CallExpression') return false;
@@ -64,7 +65,7 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
       noRawThrow:
         'Raw throw detected. Prefer typed errors from defineErrors() or wrap with attempt()/attemptAsync().',
       noRawThrowUseFactory:
-        'Raw throw of native Error. Use a typed error factory from defineErrors() instead.',
+        'This throws something without a type. Throw an error from defineErrors() instead.',
       notCalled:
         'This throws the definition, not an error. Call it: {{name}}(…).',
     },
@@ -86,11 +87,19 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
   create(context) {
     const allowAppErrors = context.options[0]?.allowAppErrors ?? false;
 
-    /** Whether this is `UserErrors.NotFound`, without the call that makes an error of it. */
-    function isDefinition(argument: TSESTree.Expression): boolean {
-      if (argument.type !== 'Identifier' && argument.type !== 'MemberExpression') return false;
+    /** Whether a variable or property is a typed error, or a definition that was not called, as in `throw UserErrors.NotFound`. */
+    function kindOf(argument: TSESTree.Expression): 'error' | 'definition' | undefined {
+      if (argument.type !== 'Identifier' && argument.type !== 'MemberExpression') return undefined;
       const services = getTypeServices(context);
-      return services !== undefined && services.ask([sourceTags(services.checker, services.toTs(argument))]).flat().length > 0;
+      if (!services) return undefined;
+      const { checker, toTs, ask } = services;
+      const node = toTs(argument);
+      function* kind(): Question<'error' | 'definition' | undefined> {
+        const type = yield* checker.getTypeAtLocation.gen(node);
+        if (canHaveMembers(type) && (yield* errorCarrier(checker, type)) === 'error') return 'error';
+        return (yield* sourceTags(checker, node)).length > 0 ? 'definition' : undefined;
+      }
+      return ask([kind()])[0];
     }
 
     return {
@@ -105,7 +114,9 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
           return;
         }
 
-        if (argument && isDefinition(argument)) {
+        const kind = argument ? kindOf(argument) : undefined;
+        if (kind === 'error' && allowAppErrors) return;
+        if (kind === 'definition') {
           context.report({ node, messageId: 'notCalled', data: { name: context.sourceCode.getText(argument) } });
           return;
         }

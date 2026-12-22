@@ -144,6 +144,14 @@ jobs:
         run: |
           set -euo pipefail
           for tag in $RELEASES; do
+            case "$tag" in
+              eslint-plugin-v*) package=eslint-plugin-faultline ;;
+              *) package=faultline ;;
+            esac
+            # The section of the changelog for this version, without its heading
+            gh api "repos/$GITHUB_REPOSITORY/contents/packages/$package/CHANGELOG.md?ref=$GITHUB_SHA" \
+              -H 'Accept: application/vnd.github.raw' > changelog.md
+            awk -v version="${tag##*v}" '/^## /{ found = ($2 == version); next } found' changelog.md > notes.md
             gh release create "$tag" --repo "$GITHUB_REPOSITORY" --target "$GITHUB_SHA" \
-              --title "$tag" --generate-notes
+              --title "$package ${tag##*v}" --notes-file notes.md
           done
