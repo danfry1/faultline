@@ -67,6 +67,7 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | Export | Description |
 |---|---|
 | `toErrorResponse(thrown, options?)` | Client-safe `Response` with that body, its status and content type |
+| `fetchResult(url, { errors, data, …init })` | `fetch` that returns the checked body or a typed error |
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |

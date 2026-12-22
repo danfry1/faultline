@@ -68,6 +68,7 @@ declare function respondWith(error: AppError): void;
 declare function logUnmappedError(error: AppError): void;
 declare const logger: { error(entry: unknown): void };
 declare const form: FormData;
+declare const UserSchema: StandardSchema<User>;
 // Frameworks, as far as the error handlers use them
 interface Reply { status(code: number): Reply; type(mime: string): Reply; json(body: object): void; send(body: object): void; headersSent: boolean }
 declare const express: { use(handler: (thrown: unknown, req: { path: string }, res: Reply, next: (thrown: unknown) => void) => void): void };
@@ -88,7 +89,7 @@ declare const result: Result<User, Infer<typeof UserErrors.NotFound> | Infer<typ
 declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>;
 `;
 
-const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'TypedPromise'];
+const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'StandardSchema', 'TypedPromise'];
 const HEADER = `import { expectErr, expectErrTag, expectOk } from 'faultline/test';
 import { ${Object.keys(faultline).join(', ')} } from 'faultline';
 import type { ${TYPES.join(', ')} } from 'faultline';`;
