@@ -1,5 +1,5 @@
 import { attemptAsync } from './attempt';
-import { fromErrorResponse } from './error-response';
+import { fromErrorResponse, shorten } from './error-response';
 import type { StandardSchema } from './expose';
 import type { ReceivableSource, ReceivedError } from './problem-details';
 import { err, isErr, ok } from './result';
@@ -75,25 +75,35 @@ async function readBody(
   check: BodyCheck<unknown> | undefined,
 ): Promise<Result<unknown, UnexpectedError>> {
   const { status } = response;
-  const text = await response.text();
   const unexpected = (message: string, cause: unknown, detail?: unknown): Result<never, UnexpectedError> =>
     err(SystemErrors.Unexpected({ message, status, detail }).withCause(cause) as UnexpectedError);
+
+  let text: string;
+  try {
+    text = await response.text();
+  } catch (cause) {
+    return unexpected('The connection was lost before all of the response arrived', cause);
+  }
 
   let body: unknown;
   try {
     // A 204 has no body
     body = text === '' ? undefined : JSON.parse(text);
   } catch {
-    return unexpected('The response is not JSON', text);
+    return unexpected('The response is not JSON', shorten(text));
   }
 
   if (!check) return ok(body);
-  // Before the function case: some libraries' schemas are callable
-  if ('~standard' in check) {
-    const checked = await check['~standard'].validate(body);
-    return checked.issues
-      ? unexpected('The response is not what was expected', body, checked.issues)
-      : ok(checked.value);
+  const mismatch = 'The response is not what was expected';
+  try {
+    // Before the function case: some libraries' schemas are callable
+    if ('~standard' in check) {
+      const checked = await check['~standard'].validate(body);
+      return checked.issues ? unexpected(mismatch, body, checked.issues) : ok(checked.value);
+    }
+    return check(body) ? ok(body) : unexpected(mismatch, body);
+  } catch (cause) {
+    // A guard that reads `value.id` throws if there is no body
+    return unexpected(mismatch, cause);
   }
-  return check(body) ? ok(body) : unexpected('The response is not what was expected', body);
 }

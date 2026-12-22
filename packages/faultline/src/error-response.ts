@@ -42,13 +42,19 @@ export function toErrorResponse<E>(
   return new Response(JSON.stringify(problem), { status: problem.status, headers: all });
 }
 
+const MAX_TEXT = 1_000;
+
+/** @internal The start of a page that is kept as a cause, which would otherwise fill the logs. */
+export const shorten = (text: string): string =>
+  text.length > MAX_TEXT ? `${text.slice(0, MAX_TEXT)}…` : text;
+
 /**
  * Reads the typed error from a failed response. See `fromProblemDetails` for
  * what is restored and checked.
  *
  * A response from something else, such as a proxy's HTML page, becomes
- * `System.Unexpected` with the status in `data.status` and the body as its
- * cause. Never rejects. `fetchResult` does this for you.
+ * `System.Unexpected` with the status in `data.status` and the start of
+ * the body as its cause. Never rejects. `fetchResult` does this for you.
  *
  * @example
  * ```ts
@@ -72,5 +78,6 @@ export async function fromErrorResponse<
     // Not JSON, or the connection was lost before all of it arrived
     body ??= cause;
   }
-  return SystemErrors.Unexpected({ message: `HTTP ${status}`, status }).withCause(body) as ReceivedError<S>;
+  return SystemErrors.Unexpected({ message: `HTTP ${status}`, status })
+    .withCause(typeof body === 'string' ? shorten(body) : body) as ReceivedError<S>;
 }
