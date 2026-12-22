@@ -62,6 +62,36 @@ export function rejectingParts(node: TSESTree.Node): Rejecting[] {
   }
 }
 
+/** Where the errors of an inline callback surface, in the function around it. */
+export interface CallbackExit {
+  /** `Promise.all(…)` */
+  readonly list: TSESTree.CallExpression;
+  /** The `await` in front of it, whose surrounding `try` can catch the errors. */
+  readonly awaited: TSESTree.AwaitExpression | undefined;
+}
+
+/**
+ * For the callback in `Promise.all(ids.map(async (id) => …))`: an `async` function without a
+ * declaration, so its type does not tell what it rejects with, but its errors end up in the list.
+ */
+export function callbackExit(fn: TSESTree.Node): CallbackExit | undefined {
+  if ((fn.type !== 'ArrowFunctionExpression' && fn.type !== 'FunctionExpression') || !fn.async) return undefined;
+  const map = fn.parent;
+  if (map.type !== 'CallExpression' || map.arguments[0] !== fn || nameOf(map.callee) !== 'map') return undefined;
+
+  // Up through `[...ids.map(…)] as const` to the call it is given to
+  let node: TSESTree.Node = map;
+  while (['ArrayExpression', 'SpreadElement', 'TSAsExpression'].includes(node.parent?.type ?? '')) node = node.parent!;
+  const list = node.parent;
+  if (list?.type !== 'CallExpression' || list.arguments[0] !== node || !promiseList(list)) return undefined;
+
+  const { parent } = list;
+  if (parent.type === 'AwaitExpression') return { list, awaited: parent };
+  const isReturned =
+    parent.type === 'ReturnStatement' || (parent.type === 'ArrowFunctionExpression' && parent.body === list);
+  return isReturned ? { list, awaited: undefined } : undefined;
+}
+
 /** The tags that the type of a promise, or a list of promises, declares. */
 export function* declaredRejections(
   { checker, toTs }: TypeServices,

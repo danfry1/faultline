@@ -3,7 +3,7 @@ import type { Type } from '@typescript/native/sync';
 import { analyzeCatch, isRethrow } from '../utils/catch-clause';
 import { canHaveMembers, errorTags, isAny, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
-import { declaredRejections, nameOf, rejectingParts } from '../utils/rejections';
+import { callbackExit, declaredRejections, nameOf, rejectingParts } from '../utils/rejections';
 import type { Rejecting } from '../utils/rejections';
 import { createRule } from '../utils/create-rule';
 import { ts } from '../utils/compiler';
@@ -26,6 +26,20 @@ function enclosingFunction(node: TSESTree.Node): FunctionNode | undefined {
   let current: TSESTree.Node | undefined = node;
   while (current && !isFunction(current)) current = current.parent;
   return current;
+}
+
+/**
+ * The function whose caller gets the errors of `node`, and where they surface in it: not at `at`
+ * if that is in a callback given to `Promise.all(ids.map(…))`.
+ */
+function receivingFunction(
+  node: TSESTree.Node,
+  at?: TSESTree.Node,
+): { readonly fn: FunctionNode; readonly at: TSESTree.Node | undefined } | undefined {
+  const fn = enclosingFunction(node);
+  const exit = fn && callbackExit(fn);
+  if (exit) return receivingFunction(exit.list, at ?? exit.awaited);
+  return fn && { fn, at };
 }
 
 /** Arguments whose type cannot be `any`, or that have none of their own. */
@@ -108,8 +122,14 @@ export const throwTypeMismatch = createRule({
     /** Whether an error with this tag, thrown at `node`, is dealt with inside the same function. */
     function isCaught(node: TSESTree.Node, tag: string): boolean {
       let child = node;
-      while (child.parent && !isFunction(child)) {
+      while (child.parent) {
+        if (isFunction(child)) {
+          const awaited = callbackExit(child)?.awaited;
+          if (!awaited) return false;
+          child = awaited;
+        }
         const { parent } = child;
+        if (!parent) return false;
         if (parent.type === 'TryStatement' && parent.block === child && parent.handler) {
           const { rethrows, testedTags } = analyzeCatch(
             { node: parent.handler, param: parent.handler.param, body: parent.handler.body },
@@ -180,18 +200,18 @@ export const throwTypeMismatch = createRule({
 
     /** `at` is where the error surfaces, or `undefined` if no catch in this function can see it. */
     function addFailures(expression: TSESTree.Node, at?: TSESTree.Node): void {
-      const fn = enclosingFunction(expression);
-      if (!fn) return;
+      const receiver = receivingFunction(expression, at);
+      if (!receiver) return;
       for (const source of rejectingParts(expression)) {
-        failures.push({ source, fn, at });
+        failures.push({ source, ...receiver });
       }
     }
 
     return {
       ThrowStatement(node: TSESTree.ThrowStatement) {
         if (!node.argument || isRethrow(node)) return;
-        const fn = enclosingFunction(node);
-        if (fn) throws.push({ argument: node.argument, fn });
+        const receiver = receivingFunction(node);
+        if (receiver) throws.push({ argument: node.argument, fn: receiver.fn });
       },
 
       // Errors of awaited and returned promises propagate to the caller of this function
