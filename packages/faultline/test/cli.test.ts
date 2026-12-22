@@ -1,51 +1,90 @@
-import { describe, expect, test } from 'bun:test';
-import * as path from 'node:path';
+import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
+import type { Overview } from '../src/cli/analyze';
 
-const cliPath = path.resolve(import.meta.dir, '../src/cli/index.ts');
+const root = resolve(import.meta.dir, '../../..');
+const fixture = (name: string): string => join(root, 'test/fixtures', name);
+const dist = mkdtempSync(join(tmpdir(), 'faultline-cli-'));
 
-const sampleFixturePath = path.resolve(
-  import.meta.dir,
-  '../../../test/fixtures/sample-app',
-);
+// The TypeScript API needs Node, so the CLI runs as it does when installed
+beforeAll(async () => {
+  const built = await Bun.build({ entrypoints: [join(import.meta.dir, '../src/cli/index.ts')], target: 'node', outdir: dist });
+  if (!built.success) throw new Error('The CLI did not build');
+});
+afterAll(() => rmSync(dist, { recursive: true, force: true }));
 
-const brokenFixturePath = path.resolve(
-  import.meta.dir,
-  '../../../test/fixtures/broken-app',
-);
+function faultline(...args: string[]): { exitCode: number; stdout: string; stderr: string } {
+  const { exitCode, stdout, stderr } = Bun.spawnSync({ cmd: ['node', join(dist, 'index.js'), ...args], cwd: root });
+  return { exitCode, stdout: stdout.toString(), stderr: stderr.toString() };
+}
+const overview = (name: string): Overview => JSON.parse(faultline(name, '--json').stdout);
 
-describe('cli', () => {
-  test('catalog prints discovered errors', () => {
-    const result = Bun.spawnSync({
-      cmd: ['bun', 'run', cliPath, 'catalog', sampleFixturePath],
-      stdout: 'pipe',
-      stderr: 'pipe',
+describe('faultline', () => {
+  test('follows an error from where it is created to where it is handled', () => {
+    const { errors, functions } = overview(join(root, 'examples/booking'));
+
+    expect(errors.find(({ tag }) => tag === 'Booking.SoldOut')).toEqual({
+      tag: 'Booking.SoldOut',
+      code: 'BOOKING_SOLD_OUT',
+      status: 409,
+      exposed: ['seatsLeft'],
+      definedAt: { file: 'errors.ts', line: 16 },
+      createdAt: [{ file: 'store.ts', line: 29, in: 'openStore.hold' }],
+      handledAt: [{ file: 'client.ts', line: 22, in: 'submit' }],
+      endsIn: ['serve'],
     });
-
-    expect(result.exitCode).toBe(0);
-    expect(result.stdout.toString()).toContain('User.NotFound');
-    expect(result.stdout.toString()).toContain('HTTP_NOT_FOUND');
+    expect(functions.find(({ name }) => name === 'book')?.calls).toEqual(['checkEmail', 'checkSeats', 'openStore.reserve']);
   });
 
-  test('lint exits non-zero when issues are present', () => {
-    const result = Bun.spawnSync({
-      cmd: ['bun', 'run', cliPath, 'lint', sampleFixturePath],
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+  test('finds functions however they are written', () => {
+    const { functions } = overview(fixture('graph-app'));
 
-    expect(result.exitCode).toBe(1);
-    expect(result.stdout.toString()).toContain('raw-throw');
+    expect(functions.map(({ name, exported, errors, calls }) => ({ name, exported, errors, calls }))).toEqual([
+      { name: 'later', exported: true, errors: ['User.NotFound'], calls: [] },
+      { name: 'load', exported: true, errors: ['User.NotFound', 'User.Unauthorized'], calls: ['later'] },
+      { name: 'plain', exported: true, errors: [], calls: ['load'] },
+      { name: 'rethrow', exported: true, errors: ['User.Unauthorized'], calls: [] },
+      { name: 'Store.find', exported: true, errors: ['User.NotFound'], calls: [] },
+      { name: 'Store.hidden', exported: false, errors: ['User.NotFound'], calls: [] },
+      { name: 'widest', exported: true, errors: ['(any)'], calls: [] },
+    ]);
   });
 
-  test('doctor exits non-zero on structural errors', () => {
-    const result = Bun.spawnSync({
-      cmd: ['bun', 'run', cliPath, 'doctor', brokenFixturePath],
-      stdout: 'pipe',
-      stderr: 'pipe',
-    });
+  test('prints an overview', () => {
+    const { stdout, exitCode } = faultline(fixture('sample-app'));
+    expect(exitCode).toBe(0);
+    expect(stdout).toStartWith('4 errors · 3 functions that can fail · 1 boundary · 1 problem');
+    expect(stdout).toContain('  Unauthorized  401\n    reaches  getUser');
+    expect(stdout).toContain('  domain-to-http boundaries.ts:5\n    User.NotFound → Http.NotFound');
+  });
 
-    expect(result.exitCode).toBe(1);
-    expect(result.stdout.toString()).toContain('duplicate-tag');
-    expect(result.stdout.toString()).toContain('boundary-missing-case');
+  test('writes a page that runs on its own and cannot be broken out of', () => {
+    const file = join(dist, 'overview.html');
+    expect(faultline(fixture('sample-app'), '--html', file).stdout).toContain('Wrote');
+    const html = readFileSync(file, 'utf8');
+    const script = html.slice(html.indexOf('<script>') + 8, html.lastIndexOf('</script>'));
+    expect(html.split('</script>')).toHaveLength(2);
+    expect(() => new Function(script)).not.toThrow();
+    expect(html).not.toMatch(/(src|href)="http/);
+  });
+
+  test('check fails on errors, and says where they are', () => {
+    const { stdout, exitCode } = faultline('check', fixture('broken-app'));
+    expect(exitCode).toBe(1);
+    expect(stdout).toContain('errors.ts:16: error: User.NotFound is already defined at errors.ts:4. [duplicate-tag]');
+    expect(stdout).toContain('boundaries.ts:5: error: Boundary domain-to-http does not map User.Unauthorized. [boundary-missing-case]');
+  });
+
+  test('check passes with warnings only', () => {
+    const { stdout, exitCode } = faultline('check', fixture('sample-app'));
+    expect(exitCode).toBe(0);
+    expect(stdout).toBe('errors.ts:10: warning: User.Unauthorized is defined but never created. [unused-error]\n');
+  });
+
+  test('explains itself, and rejects options it does not know', () => {
+    expect(faultline('--help')).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('Usage: faultline') });
+    expect(faultline('--nope')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('--nope') });
   });
 });

@@ -1,0 +1,5 @@
+{
+  // The library has to work in projects that are still on TypeScript 5
+  "extends": "./tsconfig.json",
+  "include": ["src/index.ts", "src/test.ts", "test/typecheck.ts"]
+}

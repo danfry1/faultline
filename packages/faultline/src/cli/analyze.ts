@@ -1,0 +1,480 @@
+import * as path from 'node:path';
+import type * as TS from '@typescript/native/ast';
+import type { Checker, Type } from '@typescript/native/sync';
+import { ts } from './compiler';
+import { openProject } from './project';
+
+export interface Location {
+  readonly file: string;
+  readonly line: number;
+}
+
+/** Somewhere in the code, and the function around it. */
+export interface Place extends Location {
+  readonly in?: string;
+}
+
+export interface ErrorEntry {
+  readonly tag: string;
+  readonly code?: string;
+  readonly status?: number;
+  /** The `data` fields that clients may see. */
+  readonly exposed: readonly string[];
+  /** Missing for errors that faultline itself defines. */
+  readonly definedAt?: Location;
+  readonly createdAt: readonly Place[];
+  /** Where the code names this error to deal with it. */
+  readonly handledAt: readonly Place[];
+  /** Functions that call something that fails with this error, and neither name it nor fail with it. */
+  readonly endsIn: readonly string[];
+}
+
+export interface FunctionEntry extends Location {
+  readonly name: string;
+  readonly exported: boolean;
+  /** Tags of the errors it returns in a Result, or throws and declares with `throws`. */
+  readonly errors: readonly string[];
+  /** The functions it calls that can fail. */
+  readonly calls: readonly string[];
+}
+
+export interface BoundaryEntry extends Location {
+  readonly name: string;
+  readonly from: readonly string[];
+  readonly to: readonly string[];
+  readonly mappings: readonly { readonly from: string; readonly to?: string }[];
+}
+
+export interface Problem extends Location {
+  readonly severity: 'warning' | 'error';
+  readonly code:
+    | 'duplicate-tag'
+    | 'duplicate-code'
+    | 'unused-error'
+    | 'boundary-missing-case'
+    | 'boundary-unknown-source'
+    | 'boundary-unknown-target';
+  readonly message: string;
+}
+
+export interface Overview {
+  readonly errors: readonly ErrorEntry[];
+  /** The functions that can fail, and those that call them. */
+  readonly functions: readonly FunctionEntry[];
+  readonly boundaries: readonly BoundaryEntry[];
+  readonly problems: readonly Problem[];
+}
+
+/** Stands for the errors of a function that can fail with any `AppError`. */
+export const ANY_ERROR = '(any)';
+
+type Mutable<T> = { -readonly [K in keyof T]: T[K] extends readonly (infer Item)[] ? Item[] : T[K] };
+
+const unique = <T>(items: Iterable<T>): T[] => [...new Set(items)];
+
+// Types
+
+const membersOf = (type: Type): readonly Type[] => (type.isUnionType() ? type.getTypes() : [type]);
+
+/** The type of the errors that a factory, or a group of them, makes. */
+function outputType(checker: Checker, type: Type): Type | undefined {
+  // `[ErrorOutput]` is a unique symbol, which TypeScript names like this
+  const output = type.getProperties().find(({ name }) => name.startsWith('__@ErrorOutput@'));
+  return output && checker.getTypeOfSymbol(output);
+}
+
+/** The tags in the type of an error, or a union of them. */
+function errorTags(checker: Checker, type: Type): string[] {
+  return membersOf(type).flatMap((member) => {
+    // Other libraries use `_tag` too, but only an AppError has `withContext` as well
+    const tag = member.getProperty('withContext') && member.getProperty('_tag');
+    if (!tag) return [];
+    const tagType = checker.getTypeOfSymbol(tag);
+    const literals = membersOf(tagType).flatMap((t) => (t.isStringLiteralType() ? [t.value] : []));
+    // A plain AppError can have any tag
+    return literals.length > 0 ? literals : (tagType.flags & ts.TypeFlags.String) !== 0 ? [ANY_ERROR] : [];
+  });
+}
+
+/** The tags of a factory, a group, or a list of either. */
+function sourceTags(checker: Checker, expression: TS.Expression): string[] {
+  const node = unwrap(expression);
+  if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((element) => sourceTags(checker, element));
+  const output = outputType(checker, checker.getTypeAtLocation(node));
+  return output ? errorTags(checker, output) : [];
+}
+
+/** The errors that a call with this return type can fail with. */
+function failureTags(checker: Checker, returnType: Type): string[] {
+  return membersOf(returnType).flatMap((member) => {
+    if (!member.isTypeReference()) return [];
+    const name = member.getSymbol()?.name;
+    if (name !== 'TypedPromise' && name !== 'Promise' && name !== 'ResultErr') return [];
+    const [first, second] = checker.getTypeArguments(member);
+    return [
+      ...(name !== 'Promise' && second ? errorTags(checker, second) : []),
+      // ResultOk carries the declared error type too, but cannot be a failure
+      ...(name !== 'ResultErr' && first ? failureTags(checker, first) : []),
+    ];
+  });
+}
+
+// Syntax
+
+/** The expression inside `(x)`, `x as T`, `x satisfies T` and `x!`. */
+function unwrap(node: TS.Expression): TS.Expression {
+  return ts.isParenthesizedExpression(node) ||
+    ts.isAsExpression(node) ||
+    ts.isSatisfiesExpression(node) ||
+    ts.isNonNullExpression(node)
+    ? unwrap(node.expression)
+    : node;
+}
+
+const isText = (node: TS.Node): node is TS.StringLiteral | TS.NoSubstitutionTemplateLiteral =>
+  ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
+
+const isFunctionLiteral = (node: TS.Node): boolean => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
+
+/** Whether it is a function, or a call that is given one to wrap, such as `throws(Errors, async () => …)`. */
+function makesFunction(expression: TS.Expression | undefined): boolean {
+  if (!expression) return false;
+  const node = unwrap(expression);
+  return isFunctionLiteral(node) || (ts.isCallExpression(node) && node.arguments.some((arg) => makesFunction(arg)));
+}
+
+const calleeName = (node: TS.Node): string | undefined =>
+  !ts.isCallExpression(node)
+    ? undefined
+    : ts.isIdentifier(node.expression)
+      ? node.expression.text
+      : ts.isPropertyAccessExpression(node.expression)
+        ? node.expression.name.text
+        : undefined;
+
+const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
+
+const nameText = (name: TS.Node | undefined): string | undefined =>
+  name && (ts.isIdentifier(name) || isText(name) || ts.isPrivateIdentifier(name)) ? name.text : undefined;
+
+const nameOf = (node: TS.Node): TS.Node | undefined => ('name' in node ? (node.name as TS.Node | undefined) : undefined);
+
+/** Whether this declares a function under a name that others can call. */
+function declaresFunction(node: TS.Node): boolean {
+  if (ts.isFunctionDeclaration(node) || ts.isMethodDeclaration(node) || ts.isMethodSignatureDeclaration(node)) return true;
+  if (ts.isPropertySignatureDeclaration(node)) return node.type !== undefined && ts.isFunctionTypeNode(node.type);
+  if (ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) {
+    return makesFunction(node.initializer);
+  }
+  return false;
+}
+
+/** Whether this gives a name to the functions in it, as a class does. */
+const isNamespace = (node: TS.Node): boolean =>
+  ts.isClassDeclaration(node) ||
+  ts.isClassExpression(node) ||
+  ts.isInterfaceDeclaration(node) ||
+  ((ts.isVariableDeclaration(node) || ts.isPropertyAssignment(node) || ts.isPropertyDeclaration(node)) &&
+    node.initializer !== undefined &&
+    ts.isObjectLiteralExpression(unwrap(node.initializer)));
+
+/** `{ ok: () => … }` given to a call is a list of callbacks, which are part of the function around them. */
+function isCallback(node: TS.Node): boolean {
+  for (let current = node.parent; current; current = current.parent) {
+    if (ts.isObjectLiteralExpression(current) || ts.isPropertyAssignment(current)) continue;
+    return ts.isCallExpression(current);
+  }
+  return false;
+}
+
+/** The name of a function from the outside in: `openStore.reserve`, `Payments.charge`. */
+function qualifiedName(node: TS.Node): string {
+  const names: string[] = [];
+  for (let current: TS.Node | undefined = node; current; current = current.parent) {
+    if (current !== node && !isNamespace(current) && !(declaresFunction(current) && !isCallback(current))) continue;
+    const name = nameText(nameOf(current));
+    if (name) names.unshift(name);
+  }
+  return names.join('.') || '(anonymous)';
+}
+
+function isExported(node: TS.Node): boolean {
+  for (let current: TS.Node | undefined = node; current; current = current.parent) {
+    if (current !== node && ts.isFunctionLike(current)) return false;
+    const modifiers = current.getModifiers()?.map((modifier) => modifier.kind) ?? [];
+    if (modifiers.includes(ts.SyntaxKind.PrivateKeyword) || modifiers.includes(ts.SyntaxKind.ProtectedKeyword)) return false;
+    if (modifiers.includes(ts.SyntaxKind.ExportKeyword)) return true;
+  }
+  return false;
+}
+
+function property(node: TS.Expression | undefined, name: string): TS.Expression | undefined {
+  if (!node) return undefined;
+  const object = unwrap(node);
+  if (!ts.isObjectLiteralExpression(object)) return undefined;
+  for (const member of object.properties) {
+    if (nameText(nameOf(member)) !== name) continue;
+    if (ts.isPropertyAssignment(member)) return member.initializer;
+    if (ts.isShorthandPropertyAssignment(member)) return member.name as TS.Identifier;
+  }
+  return undefined;
+}
+
+const keys = (node: TS.Expression | undefined): string[] =>
+  node && ts.isObjectLiteralExpression(unwrap(node))
+    ? (unwrap(node) as TS.ObjectLiteralExpression).properties.flatMap((member) => nameText(nameOf(member)) ?? [])
+    : [];
+
+// Analysis
+
+/** Reads a project and describes every error in it: where it comes from, and where it goes. */
+export function analyzeProject(directory: string): Overview {
+  const cwd = path.resolve(directory);
+  const files = openProject(cwd);
+
+  const errors = new Map<string, Mutable<ErrorEntry>>();
+  const functions = new Map<string, { entry: Mutable<FunctionEntry>; callees: Set<string> }>();
+  const boundaries: BoundaryEntry[] = [];
+  const problems: Problem[] = [];
+  const literals: { tag: string; place: Place }[] = [];
+
+  const locate = (node: TS.Node): Location => {
+    const file = node.getSourceFile();
+    return {
+      file: path.relative(cwd, file.fileName).replaceAll('\\', '/'),
+      line: file.getLineAndCharacterOfPosition(node.getStart(file)).line + 1,
+    };
+  };
+  // By position: projects that share a file have their own nodes for it
+  const idOf = (node: TS.Node): string => `${node.getSourceFile().fileName}:${node.pos}`;
+  const errorEntry = (tag: string): Mutable<ErrorEntry> => {
+    let entry = errors.get(tag);
+    if (!entry) {
+      entry = { tag, exposed: [], createdAt: [], handledAt: [], endsIn: [] };
+      errors.set(tag, entry);
+    }
+    return entry;
+  };
+
+  const functionAround = (node: TS.Node): string | undefined => {
+    for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
+      const id = idOf(current);
+      if (functions.has(id) && declaresFunction(current)) return id;
+    }
+    return undefined;
+  };
+  const placeOf = (node: TS.Node): Place => {
+    const around = functionAround(node);
+    const name = around && functions.get(around)?.entry.name;
+    return { ...locate(node), ...(name ? { in: name } : {}) };
+  };
+
+  const eachNode = (visit: (node: TS.Node, checker: Checker) => boolean | void): void => {
+    for (const { file, checker } of files) {
+      const walk = (node: TS.Node): void => {
+        if (visit(node, checker) !== false) node.forEachChild(walk);
+      };
+      walk(file);
+    }
+  };
+
+  // Functions and definitions first, so that uses of ones declared later are found
+  eachNode((node, checker) => {
+    const callee = calleeName(node);
+    if (callee && DEFINITIONS.has(callee)) {
+      const call = node as TS.CallExpression;
+      if (callee === 'defineBoundary') addBoundary(call, checker);
+      else addDefinitions(call, checker);
+      return false;
+    }
+    if (declaresFunction(node) && !isCallback(node)) {
+      const signatures = checker.getTypeAtLocation(node).getCallSignatures();
+      const tags = signatures.flatMap((s) => failureTags(checker, s.getReturnType()));
+      const id = idOf(node);
+      functions.set(id, {
+        entry: { name: qualifiedName(node), ...locate(node), exported: isExported(node), errors: unique(tags).sort(), calls: [] },
+        callees: new Set(),
+      });
+    }
+    return undefined;
+  });
+
+  // Names are how functions refer to each other, so tell those with the same one apart
+  const byName = new Map<string, Mutable<FunctionEntry>[]>();
+  for (const { entry } of functions.values()) byName.set(entry.name, [...(byName.get(entry.name) ?? []), entry]);
+  for (const entries of byName.values()) {
+    if (entries.length === 1) continue;
+    const sameFile = new Set(entries.map(({ file }) => file)).size < entries.length;
+    for (const entry of entries) entry.name += ` (${entry.file}${sameFile ? `:${entry.line}` : ''})`;
+  }
+
+  eachNode((node, checker) => {
+    const callee = calleeName(node);
+    if (callee === 'defineError' || callee === 'defineErrors') return false;
+
+    if (ts.isCallExpression(node)) {
+      const output = outputType(checker, checker.getTypeAtLocation(node.expression));
+      if (output) {
+        for (const tag of errorTags(checker, output)) errorEntry(tag).createdAt.push(placeOf(node));
+      } else {
+        const target = resolveFunction(node.expression, checker);
+        const around = target && functionAround(node);
+        if (around && around !== target) functions.get(around)?.callees.add(target);
+      }
+      const [, source] = node.arguments;
+      if (callee === 'isErrorTag' && source && !isText(source)) {
+        for (const tag of sourceTags(checker, source)) literals.push({ tag, place: placeOf(node) });
+      }
+      // A boundary's keys are its mappings, not handlers
+      if (callee === 'defineBoundary') {
+        const map = property(node.arguments[0], 'map');
+        if (map) unwrap(map).forEachChild((member) => {
+          if (ts.isPropertyAssignment(member)) visitCreations(member.initializer, checker);
+        });
+        return false;
+      }
+    } else if (isText(node) && !ts.isLiteralTypeNode(node.parent)) {
+      // `case 'User.NotFound'`, `=== 'User.NotFound'`, `match({ 'User.NotFound': … })`, `catchTag('User.NotFound', …)`
+      literals.push({ tag: node.text, place: placeOf(node) });
+    }
+    return undefined;
+  });
+
+  function visitCreations(node: TS.Node, checker: Checker): void {
+    if (ts.isCallExpression(node)) {
+      const output = outputType(checker, checker.getTypeAtLocation(node.expression));
+      if (output) for (const tag of errorTags(checker, output)) errorEntry(tag).createdAt.push(placeOf(node));
+    }
+    node.forEachChild((child) => visitCreations(child, checker));
+  }
+
+  function resolveFunction(expression: TS.Expression, checker: Checker): string | undefined {
+    let symbol = checker.getSymbolAtLocation(
+      ts.isPropertyAccessExpression(expression) ? expression.name : expression,
+    );
+    if (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
+    for (const handle of symbol?.declarations ?? []) {
+      const declaration = handle.resolve();
+      if (!declaration) continue;
+      // `return { reserve }` leads to `const reserve`
+      if (ts.isShorthandPropertyAssignment(declaration)) {
+        const value = checker.getShorthandAssignmentValueSymbol(declaration)?.valueDeclaration?.resolve();
+        if (value && functions.has(idOf(value))) return idOf(value);
+      }
+      if (functions.has(idOf(declaration))) return idOf(declaration);
+    }
+    return undefined;
+  }
+
+  function addDefinitions(call: TS.CallExpression, checker: Checker): void {
+    const type = checker.getTypeAtLocation(call);
+    const [first, second] = call.arguments;
+    const isGroup = calleeName(call) === 'defineErrors';
+    const output = outputType(checker, type);
+    for (const member of output ? membersOf(output) : []) {
+      const [tag] = errorTags(checker, member);
+      if (!tag || tag === ANY_ERROR) continue;
+      const literal = (name: string): unknown => {
+        const symbol = member.getProperty(name);
+        const value = symbol && checker.getTypeOfSymbol(symbol).getNonNullableType();
+        return value?.isLiteralType() ? value.value : undefined;
+      };
+      const definition = isGroup ? property(second, tag.slice(tag.indexOf('.') + 1)) : first;
+      const location = locate(isGroup && definition ? definition.parent : call);
+      const existing = errors.get(tag);
+      if (existing?.definedAt) {
+        problems.push({
+          severity: 'error', code: 'duplicate-tag', ...location,
+          message: `${tag} is already defined at ${existing.definedAt.file}:${existing.definedAt.line}.`,
+        });
+        continue;
+      }
+      const code = literal('code');
+      const status = literal('status');
+      Object.assign(errorEntry(tag), {
+        ...(typeof code === 'string' ? { code } : {}),
+        ...(typeof status === 'number' ? { status } : {}),
+        exposed: keys(property(definition, 'expose')),
+        definedAt: location,
+      });
+    }
+  }
+
+  function addBoundary(call: TS.CallExpression, checker: Checker): void {
+    const [config] = call.arguments;
+    const name = property(config, 'name');
+    const from = property(config, 'from');
+    const to = property(config, 'to');
+    const map = property(config, 'map');
+    const mappings = keys(map).map((tag) => {
+      const mapper = property(map, tag);
+      const [signature] = mapper ? checker.getTypeAtLocation(mapper).getCallSignatures() : [];
+      const targets = signature ? errorTags(checker, signature.getReturnType()) : [];
+      return { from: tag, ...(targets.length > 0 ? { to: targets.join(' | ') } : {}), targets };
+    });
+    const boundary: BoundaryEntry = {
+      name: name && isText(name) ? name.text : '(unnamed)',
+      ...locate(call),
+      from: from ? sourceTags(checker, from) : [],
+      to: to ? sourceTags(checker, to) : [],
+      mappings: mappings.map(({ targets: _, ...mapping }) => mapping),
+    };
+    boundaries.push(boundary);
+
+    const report = (code: Problem['code'], message: string): void => {
+      problems.push({ severity: 'error', code, message, file: boundary.file, line: boundary.line });
+    };
+    for (const tag of boundary.from) {
+      if (!mappings.some((mapping) => mapping.from === tag)) {
+        report('boundary-missing-case', `Boundary ${boundary.name} does not map ${tag}.`);
+      }
+    }
+    for (const mapping of mappings) {
+      if (boundary.from.length > 0 && !boundary.from.includes(mapping.from)) {
+        report('boundary-unknown-source', `Boundary ${boundary.name} maps ${mapping.from}, which is not one of its source errors.`);
+      }
+      for (const target of mapping.targets) {
+        if (boundary.to.length > 0 && !boundary.to.includes(target)) {
+          report('boundary-unknown-target', `Boundary ${boundary.name} maps ${mapping.from} to ${target}, which is not one of its target errors.`);
+        }
+      }
+    }
+  }
+
+  for (const { entry, callees } of functions.values()) {
+    const failing = [...callees].flatMap((id) => functions.get(id)?.entry ?? []).filter((callee) => callee.errors.length > 0);
+    entry.calls = unique(failing.map((callee) => callee.name));
+    for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors)])) {
+      if (tag === ANY_ERROR) continue;
+      const error = errorEntry(tag);
+      if (!entry.errors.includes(tag) && !entry.errors.includes(ANY_ERROR)) error.endsIn.push(entry.name);
+    }
+  }
+  for (const { tag, place } of literals) errors.get(tag)?.handledAt.push(place);
+  for (const error of errors.values()) {
+    error.endsIn = error.endsIn.filter((name) => !error.handledAt.some((place) => place.in === name));
+  }
+
+  const defined = [...errors.values()].filter((error) => error.definedAt);
+  for (const error of defined) {
+    const { tag, code, definedAt } = error;
+    if (!definedAt) continue;
+    const other = defined.find((candidate) => candidate.code === code);
+    if (code && other !== error) {
+      problems.push({ severity: 'warning', code: 'duplicate-code', message: `${tag} has the same code as ${other?.tag}: ${code}.`, ...definedAt });
+    }
+    if (error.createdAt.length === 0) {
+      problems.push({ severity: 'warning', code: 'unused-error', message: `${tag} is defined but never created.`, ...definedAt });
+    }
+  }
+
+  return {
+    errors: [...errors.values()].sort((a, b) => a.tag.localeCompare(b.tag)),
+    functions: [...functions.values()]
+      .map(({ entry }) => entry)
+      .filter((entry) => entry.errors.length > 0 || entry.calls.length > 0)
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    boundaries: boundaries.sort((a, b) => a.name.localeCompare(b.name)),
+    problems: problems.sort((a, b) => a.file.localeCompare(b.file) || a.line - b.line),
+  };
+}

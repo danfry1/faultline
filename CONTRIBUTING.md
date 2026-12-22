@@ -53,7 +53,7 @@ After adding or bumping a dependency, run `bun run fix:deps` and commit the resu
 
 - Use Bun's test runner (`bun:test`).
 - Core (`packages/faultline`) enforces a coverage threshold via `packages/faultline/bunfig.toml`. New code paths need tests, or coverage will drop below the gate and CI will fail.
-- The ESLint plugin is guarded by a "torture" fixture corpus in `packages/eslint-plugin-faultline/test/torture/`. When you change a rule, add or update a fixture category. Patterns the rules intentionally can't handle belong in `LIMITATIONS.md`.
+- The lint plugin is guarded by a "torture" fixture corpus in `packages/eslint-plugin-faultline/test/torture/`. When you change a rule, add or update a fixture category. Patterns the rules intentionally can't handle belong in `LIMITATIONS.md`.
 
 ## Type-level changes
 

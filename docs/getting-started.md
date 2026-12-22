@@ -56,28 +56,24 @@ try {
 
 ## Turn on the linter
 
-The rules read types, so ESLint needs the TypeScript parser:
+The rules run in [Oxlint](https://oxc.rs), and read types with TypeScript 7:
 
 ```bash
-npm install -D eslint typescript-eslint
+npm install -D oxlint typescript@7
 ```
 
 ```js
-// eslint.config.js
-import tseslint from 'typescript-eslint';
+// oxlint.config.ts
 import faultline from 'eslint-plugin-faultline';
+import { defineConfig } from 'oxlint';
 
-export default tseslint.config({
-  files: ['**/*.ts', '**/*.tsx'],
-  languageOptions: {
-    parser: tseslint.parser,
-    parserOptions: { projectService: true },
-  },
-  ...faultline.configs.recommended,
+export default defineConfig({
+  jsPlugins: ['eslint-plugin-faultline'],
+  rules: { ...faultline.configs.recommended.rules },
 });
 ```
 
-It now points out every `throw new Error(…)`, so you can replace them as you go. [Linting](./linting.md) describes the stricter presets.
+Using ESLint? [The setup is much the same](./linting.md#eslint). It now points out every `throw new Error(…)`, so you can replace them as you go. [Linting](./linting.md) describes the stricter presets.
 
 ## Where to go next
 

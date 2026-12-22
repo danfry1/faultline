@@ -4,7 +4,10 @@ import {
   defineError,
   defineErrors,
   err,
+  fromUnknown,
+  narrowError,
   ok,
+  toProblemDetails,
   type AppError,
   type Infer,
   type Result,
@@ -158,3 +161,16 @@ type _ExplicitCodeLiteral = Expect<
 type _AutoCodeLiteral = Expect<
   Equal<ReturnType<typeof ExplicitCodeErrors.NotFound>['code'], 'USER_NOT_FOUND'>
 >;
+
+// === A whole Result is not an error ===
+declare const failed: Result<string, Infer<typeof UserErrors.NotFound>>;
+declare const loose: unknown;
+// @ts-expect-error pass failed.error
+toProblemDetails(failed);
+// @ts-expect-error pass failed.error
+fromUnknown(failed);
+// @ts-expect-error pass failed.error
+narrowError(failed, [UserErrors]);
+narrowError(loose, [UserErrors]);
+fromUnknown(loose);
+toProblemDetails(loose);

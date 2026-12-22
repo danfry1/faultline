@@ -1,126 +1,65 @@
 #!/usr/bin/env node
 
+import { writeFileSync } from 'node:fs';
 import * as path from 'node:path';
+import { parseArgs } from 'node:util';
 
-// `typescript` is an optional peer dependency of `faultline`: only the CLI
-// needs it, so the tooling (which imports it) is loaded on demand.
-async function loadTooling(): Promise<typeof import('./tooling') | undefined> {
-  try {
-    return await import('./tooling');
-  } catch (error) {
-    const code = (error as { code?: unknown }).code;
-    if (
-      (code === 'ERR_MODULE_NOT_FOUND' || code === 'MODULE_NOT_FOUND') &&
-      String((error as Error).message).includes('typescript')
-    ) {
-      console.error(
-        'The faultline CLI needs the TypeScript compiler. Install it in your project:\n\n  npm install -D typescript\n',
-      );
-      return undefined;
-    }
-    throw error;
-  }
-}
+const USAGE = `Usage: faultline [path] [options]
 
-type Command = 'catalog' | 'graph' | 'lint' | 'doctor';
+Shows every error in the project: where it is created, which functions fail
+with it, and where it is handled.
 
-function printUsage(): void {
-  console.log(
-    [
-      'Usage: faultline <catalog|graph|lint|doctor> [path] [--json]',
-      '',
-      'Examples:',
-      '  faultline catalog .',
-      '  faultline graph ./apps/api',
-      '  faultline lint ./src',
-      '  faultline doctor . --json',
-    ].join('\n'),
-  );
-}
+  faultline check [path]   Report problems, and exit with 1 if there are errors
 
-function parseArgs(argv: readonly string[]): {
-  command?: Command;
-  cwd: string;
-  json: boolean;
-} {
-  const args = [...argv];
-  const command = args.find((arg) =>
-    ['catalog', 'graph', 'lint', 'doctor'].includes(arg),
-  ) as Command | undefined;
-  const json = args.includes('--json');
-  const pathArg = args.find(
-    (arg) => !arg.startsWith('-') && !['catalog', 'graph', 'lint', 'doctor'].includes(arg),
-  );
+Options:
+  --html <file>   Write the overview as a page to open in a browser
+  --json          Print it as JSON
+  --help          Show this
+`;
 
-  return {
-    command,
-    cwd: path.resolve(pathArg ?? process.cwd()),
-    json,
-  };
-}
-
-function emit(output: unknown, json: boolean): void {
-  if (json) {
-    console.log(JSON.stringify(output, null, 2));
-    return;
-  }
-
-  console.log(output);
+function readArgs(): { check: boolean; cwd: string; json: boolean; html: string | undefined } | undefined {
+  const { values, positionals } = parseArgs({
+    allowPositionals: true,
+    options: { html: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+  });
+  if (values.help) return undefined;
+  const check = positionals[0] === 'check';
+  const [target = '.', extra] = check ? positionals.slice(1) : positionals;
+  if (extra) throw new Error(`Unexpected argument: ${extra}`);
+  return { check, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
 }
 
 async function main(): Promise<void> {
-  const { command, cwd, json } = parseArgs(process.argv.slice(2));
-
-  if (!command) {
-    printUsage();
-    process.exitCode = 1;
+  let args: ReturnType<typeof readArgs>;
+  try {
+    args = readArgs();
+  } catch (error) {
+    console.error(`${(error as Error).message}\n\n${USAGE}`);
+    process.exitCode = 2;
+    return;
+  }
+  if (!args) {
+    console.log(USAGE);
     return;
   }
 
-  const tooling = await loadTooling();
-  if (!tooling) {
-    process.exitCode = 1;
-    return;
-  }
-  const { analyzeProject, renderCatalog, renderDiagnostics, renderGraph } = tooling;
+  // Loads the TypeScript compiler, which `--help` does not need
+  const { analyzeProject } = await import('./analyze');
+  const { renderOverview, renderProblems } = await import('./render-text');
+  const overview = analyzeProject(args.cwd);
+  const color = process.stdout.isTTY && !process.env.NO_COLOR;
 
-  const analysis = analyzeProject({ cwd });
-
-  switch (command) {
-    case 'catalog':
-      emit(json ? analysis.catalog : renderCatalog(analysis), json);
-      return;
-    case 'graph':
-      emit(
-        json
-          ? {
-              functions: analysis.functions,
-              boundaries: analysis.boundaries,
-            }
-          : renderGraph(analysis),
-        json,
-      );
-      return;
-    case 'lint': {
-      const diagnostics = analysis.diagnostics.filter(
-        (diagnostic) => diagnostic.source === 'lint',
-      );
-      emit(json ? diagnostics : renderDiagnostics(analysis, 'lint'), json);
-      if (diagnostics.length > 0) {
-        process.exitCode = 1;
-      }
-      return;
-    }
-    case 'doctor': {
-      const diagnostics = analysis.diagnostics.filter(
-        (diagnostic) => diagnostic.source === 'doctor',
-      );
-      emit(json ? diagnostics : renderDiagnostics(analysis, 'doctor'), json);
-      if (diagnostics.some((diagnostic) => diagnostic.severity === 'error')) {
-        process.exitCode = 1;
-      }
-    }
+  if (args.check) {
+    const { problems } = overview;
+    console.log(args.json ? JSON.stringify(problems, null, 2) : renderProblems(problems, color));
+    if (problems.some(({ severity }) => severity === 'error')) process.exitCode = 1;
+  } else if (args.html) {
+    const { renderPage } = await import('./render-html');
+    writeFileSync(args.html, renderPage(overview, path.basename(args.cwd)));
+    console.log(`Wrote ${args.html}`);
+  } else {
+    console.log(args.json ? JSON.stringify(overview, null, 2) : renderOverview(overview, color));
   }
 }
 
-void main();
+await main();

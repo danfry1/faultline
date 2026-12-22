@@ -1,6 +1,7 @@
 import type { AppError, ContextFrame } from './error';
 import { isAppError, isNativeError } from './error';
 import { safeGet, safeString } from './redaction';
+import type { NotResult } from './result';
 import { SystemErrors } from './system-errors';
 import type { UnexpectedError } from './system-errors';
 
@@ -60,7 +61,7 @@ export function wrapAsUnexpected(thrown: unknown, message?: string): UnexpectedE
  * of any tag passes through. Use `narrowError` to get a typed union.
  */
 export function fromUnknown<T>(
-  thrown: T,
+  thrown: T & NotResult<T>,
   options?: FromUnknownOptions,
   // `any`, which is what `.catch((e) => …)` provides, must not make the result `any`
 ): 0 extends 1 & T ? AppError : T extends AppError ? T : AppError;

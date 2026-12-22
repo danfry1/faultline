@@ -1,15 +1,14 @@
 {
   "name": "eslint-plugin-faultline",
   "version": "0.2.0",
-  "description": "ESLint rules for type-safe error handling — checks that catch blocks cover all throwable error types.",
+  "description": "Oxlint and ESLint rules for typed errors: catch blocks that drop an error, ignored Results, and functions that throw errors they do not declare.",
+  "type": "module",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
   "exports": {
     ".": {
-      "require": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
-      }
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
     }
   },
   "files": [
@@ -18,9 +17,9 @@
     "LICENSE"
   ],
   "scripts": {
-    "build": "tsdown src/index.ts --format cjs --dts",
+    "build": "tsdown src/index.ts --format esm --dts",
     "test": "bun test",
-    "typecheck": "bunx tsc --noEmit",
+    "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"
   },
   "publishConfig": {
@@ -28,7 +27,7 @@
   },
   "sideEffects": false,
   "engines": {
-    "node": ">=18.0.0"
+    "node": "^20.19.0 || >=22.12.0"
   },
   "repository": {
     "type": "git",
@@ -40,13 +39,22 @@
   "author": "Daniel Fry",
   "license": "MIT",
   "peerDependencies": {
-    "eslint": ">=8.0.0",
-    "@typescript-eslint/utils": ">=6.0.0",
-    "typescript": ">=5.0.0"
+    "eslint": ">=8.40.0",
+    "oxlint": ">=1.88.0"
+  },
+  "peerDependenciesMeta": {
+    "eslint": {
+      "optional": true
+    },
+    "oxlint": {
+      "optional": true
+    }
   },
   "devDependencies": {
+    "@types/node": "25.5.0",
+    "@typescript-eslint/parser": "8.57.0",
     "@typescript-eslint/utils": "^8.0.0",
-    "@typescript-eslint/rule-tester": "8.0.0",
+    "@typescript/native": "npm:typescript@7.1.2",
     "eslint": "^9.0.0",
     "tsdown": "0.9.9",
     "typescript": "^5.9.3"
@@ -54,6 +62,8 @@
   "keywords": [
     "eslint",
     "eslintplugin",
+    "oxlint",
+    "oxlint-plugin",
     "typescript",
     "errors",
     "error-handling",

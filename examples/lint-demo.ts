@@ -1,7 +1,7 @@
 /**
- * ESLint plugin demo — shows both faultline rules in action.
+ * Lint demo: the faultline rules in action.
  *
- * Run: bunx eslint examples/lint-demo.ts
+ * Run: bun run lint:examples (after bun run build)
  *
  * Expected output:
  *   - no-raw-throw warnings on raw throw statements

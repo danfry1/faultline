@@ -1,6 +1,6 @@
 # Linting
 
-The ESLint plugin reports what TypeScript cannot: errors that are thrown and never handled. [Getting started](./getting-started.md#turn-on-the-linter) shows the setup.
+The lint rules report what TypeScript cannot: errors that are thrown and never handled. They run in Oxlint and in [ESLint](#eslint). [Getting started](./getting-started.md#turn-on-the-linter) shows the setup.
 
 ## Presets
 
@@ -44,7 +44,9 @@ try {
 }
 ```
 
-End the block with `throw e` to pass on what you do not handle. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
+The same goes for `loadAccount(id).catch(() => null)`.
+
+End the block with `throw e` to pass on what you do not handle, or keep the error as the cause of another one. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
 
 ### throw-type-mismatch
 
@@ -54,17 +56,45 @@ Reports a function that throws an error missing from its `throws` list, itself o
 
 The two catch rules see only functions declared with `throws`, or that return a `TypedPromise`. See [the full list](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) of what they miss.
 
+## ESLint
+
+The same plugin and presets work in ESLint:
+
+```js
+// eslint.config.js
+import tseslint from 'typescript-eslint';
+import faultline from 'eslint-plugin-faultline';
+
+export default tseslint.config({
+  files: ['**/*.ts', '**/*.tsx'],
+  languageOptions: { parser: tseslint.parser },
+  ...faultline.configs.recommended,
+});
+```
+
+`projectService` is not needed: the plugin reads types with TypeScript 7 itself. typescript-eslint still needs an older version, so install 7 next to it:
+
+```bash
+npm install -D @typescript/native@npm:typescript@7
+```
+
 ## Command line
 
 ```bash
-npx faultline <command> [path] [--json]
+npx faultline                       # the whole project, in the terminal
+npx faultline --html errors.html    # the same as a page, with a diagram per error
+npx faultline check                 # problems only; fails CI if there are errors
 ```
 
-The CLI ships with the `faultline` package and statically analyzes your project with the TypeScript compiler, so it needs `typescript` installed in the project (an optional peer dependency; the library itself does not use it).
+```
+Booking errors.ts
+  SoldOut  409  clients see seatsLeft
+    created  openStore.hold (store.ts:29)
+    reaches  openStore.reserve, book, createBooking
+    handled  submit (client.ts:22)
+    ends in  serve
+```
 
-| Command | Description |
-|---|---|
-| `catalog` | List all error definitions in the project |
-| `graph` | Visualize boundary mappings between error groups |
-| `lint` | Detect raw throws and transport leaks |
-| `doctor` | Diagnose duplicate tags, missing boundary cases, and more |
+It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+The command comes with the `faultline` package and needs TypeScript 7.1 or later, like the lint rules.

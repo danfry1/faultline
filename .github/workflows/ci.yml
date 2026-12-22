@@ -52,5 +52,7 @@ jobs:
           node -e "const f=require('./packages/faultline/dist/index.cjs'); if(typeof f.defineErrors!=='function') throw new Error('CJS load failed'); console.log('faultline CJS ok')"
           node --input-type=module -e "const f=await import('./packages/faultline/dist/index.js'); if(typeof f.defineErrors!=='function') throw new Error('ESM load failed'); console.log('faultline ESM ok')"
           NODE_ENV=production node --input-type=module -e "import {createRequire} from 'node:module'; const m=await import('./packages/faultline/dist/index.js'); const c=createRequire(process.cwd()+'/x.js')('./packages/faultline/dist/index.cjs'); const E=c.defineErrors('T',{A:{message:(d)=>'a'}}); const e=E.A({password:'p'}); if(!e.stack.includes('    at ')) throw new Error('no stack in production'); m.configureErrors({redactPaths:['**.password']}); if(e.toJSON().data.password!=='[REDACTED]') throw new Error('config not shared between ESM and CJS'); console.log('faultline production ok')"
-          node -e "const p=require('./packages/eslint-plugin-faultline/dist/index.js'); if(!p.rules||!p.rules['no-raw-throw']) throw new Error('plugin load failed'); console.log('eslint-plugin ok')"
-          node packages/faultline/dist/cli/index.js catalog test/fixtures/sample-app | grep -q 'User.NotFound' && echo 'faultline CLI ok'
+          # The lint plugin and the CLI run on TypeScript 7, which needs a newer Node than the library
+          if [ "${{ matrix.node-version }}" = 18 ]; then exit 0; fi
+          node -e "const p=require('./packages/eslint-plugin-faultline/dist/index.js'); if(!p.default.rules['no-raw-throw']) throw new Error('plugin load failed'); console.log('eslint-plugin ok')"
+          node packages/faultline/dist/cli/index.js test/fixtures/sample-app | grep -q 'domain-to-http' && echo 'faultline CLI ok'

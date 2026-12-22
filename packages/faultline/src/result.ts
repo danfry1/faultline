@@ -62,6 +62,16 @@ type NoUnknownHandlers<H, E extends AppError> = {
 //   Its value is Order; the User of the failed step must not leak in.
 // - A variable declared `Result<T, E>` and assigned `ok(…)` is narrowed to `ResultOk<T, E>`.
 //   Its error is still E.
+/**
+ * Makes passing a whole Result where an error belongs a type error. Unknown values pass.
+ * @internal
+ */
+export type NotResult<T> = 0 extends 1 & T
+  ? unknown
+  : [Extract<T, AnyResult>] extends [never]
+    ? unknown
+    : { readonly 'this is a Result: pass its .error': never };
+
 /** The success type of a Result, or of a union of Results. */
 export type ResultValue<R> = [Extract<R, { readonly _type: 'ok' }>] extends [never]
   ? R extends ResultErr<infer T, any> ? T : never

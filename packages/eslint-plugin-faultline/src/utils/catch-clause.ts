@@ -1,6 +1,6 @@
 import type { TSESTree } from '@typescript-eslint/utils';
-import type ts from 'typescript';
-import { extractErrorTagsFromOutputType } from './type-analysis';
+import type { TypeServices } from './type-services';
+import { factoryTags } from './type-analysis';
 
 type VisitorKeys = Record<string, readonly string[] | undefined>;
 
@@ -60,41 +60,78 @@ export interface CatchUsage {
   /** Tags tested with `isErrorTag`. */
   readonly testedTags: ReadonlySet<string>;
   readonly rethrows: boolean;
+  /** Whether an error thrown in its place keeps it, for example as its cause. */
+  readonly wraps: boolean;
   /** Whether the error is rethrown or given to something other than `isErrorTag`. */
   readonly passedOn: boolean;
 }
 
-/** What a catch clause does with the error it caught. */
+/** The code that receives a caught error: a catch clause, or a function given to `.catch()`. */
+export interface Handler {
+  readonly node: TSESTree.Node;
+  readonly param: TSESTree.Node | null | undefined;
+  readonly body: TSESTree.Node;
+}
+
+/** The function that handles the rejection of this promise, as in `promise.catch(fn)`. */
+export function rejectionHandlerOf(promise: TSESTree.Node): TSESTree.Node | undefined {
+  const member = promise.parent;
+  if (member?.type !== 'MemberExpression' || member.object !== promise) return undefined;
+  const call = member.parent;
+  if (call.type !== 'CallExpression' || call.callee !== member || member.property.type !== 'Identifier') {
+    return undefined;
+  }
+  switch (member.property.name) {
+    case 'catch': return call.arguments[0];
+    case 'then': return call.arguments[1] ?? rejectionHandlerOf(call);
+    case 'finally': return rejectionHandlerOf(call);
+    default: return undefined;
+  }
+}
+
+/** What a handler does with the error it caught. */
 export function analyzeCatch(
-  handler: TSESTree.CatchClause,
+  handler: Handler,
   visitorKeys: VisitorKeys,
-  checker: ts.TypeChecker,
-  toTsNode: (node: TSESTree.Node) => ts.Node,
+  { checker, toTs }: TypeServices,
 ): CatchUsage {
   const name = handler.param?.type === 'Identifier' ? handler.param.name : undefined;
   const isCaughtError = (n: TSESTree.Node | null | undefined): boolean =>
     n?.type === 'Identifier' && n.name === name;
 
+  /** Whether a thrown `new AppFailure(e)`, `new Error('…', { cause: e })` or `X.Failed().withCause(e)` keeps the error. */
+  const keepsError = (thrown: TSESTree.Node | null | undefined): boolean =>
+    (thrown?.type === 'NewExpression' || thrown?.type === 'CallExpression') &&
+    thrown.arguments.some((arg) =>
+      isCaughtError(arg) ||
+      (arg.type === 'ObjectExpression' &&
+        arg.properties.some((p) => p.type === 'Property' && isCaughtError(p.value))),
+    );
+
   const testedTags = new Set<string>();
   let rethrows = false;
+  let wraps = false;
   let given = false;
 
   walkNode(visitorKeys, handler.body, (node) => {
-    if (node.type === 'ThrowStatement' && isCaughtError(node.argument)) rethrows = true;
+    if (node.type === 'ThrowStatement') {
+      if (isCaughtError(node.argument)) rethrows = true;
+      else if (keepsError(node.argument)) wraps = true;
+    }
     if (node.type !== 'CallExpression' && node.type !== 'NewExpression') return;
 
     if (node.callee.type === 'Identifier' && node.callee.name === 'isErrorTag') {
       const source = node.arguments[1];
       if (!source) return;
-      const type = checker.getTypeAtLocation(toTsNode(source));
-      const tags = type.isStringLiteral()
+      const type = checker.getTypeAtLocation(toTs(source));
+      const tags = type.isStringLiteralType()
         ? [type.value]
-        : extractErrorTagsFromOutputType(checker, type);
+        : factoryTags(checker, type);
       for (const tag of tags) testedTags.add(tag);
     } else if (node.arguments.some((arg) => isCaughtError(arg))) {
       given = true;
     }
   });
 
-  return { testedTags, rethrows, passedOn: rethrows || given };
+  return { testedTags, rethrows, wraps, passedOn: rethrows || wraps || given };
 }
