@@ -25,7 +25,7 @@ var codeFaultline = new Set([
   'ok', 'err', 'isOk', 'isErr', 'match', 'catchTag',
   'all', 'attempt', 'attemptAsync', 'gen', 'fromUnknown', 'narrowError',
   'isAppError', 'isErrorTag', 'throws', 'transaction', 'flattenErrors',
-  'toProblemDetails', 'fromProblemDetails', 'expectOk', 'expectErr', 'expectErrTag',
+  'toProblemDetails', 'fromProblemDetails', 'toClientResult', 'fromClientResult', 'expectOk', 'expectErr', 'expectErrTag',
   'serializeError', 'deserializeError', 'serializeResult', 'deserializeResult',
   'SystemErrors', 'UserErrors', 'PaymentErrors', 'HttpErrors',
   'ValidationErrors', 'ErrorOutput',

@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fetchResult, fromErrorResponse, fromProblemDetails, throws, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -168,7 +168,15 @@ export const mapped = attemptAsync(async () => 1, { mapUnknown: Errors.A });
 export const declining = attempt(() => 1, { mapUnknown: (t) => (t === 1 ? Errors.A() : undefined) });
 export const abortable = attemptAsync((s) => fetch('/', { signal: s }), { signal, mapUnknown: Errors.A });
 export const maybeAbortable = attemptAsync(async () => 1, { signal: maybeSignal });
+export const keptOne = attemptAsync(async () => 1, { errors: Errors.A });
+export const keptGroups = attempt(() => 1, { errors: [Errors.A, defineErrors('U', { C: {}, D: {} })] });
+export const keptOrMapped = attemptAsync(async () => 1, { errors: [Errors.A], mapUnknown: Errors.HTTPError, signal });
+// @ts-expect-error an error is not a definition
+attempt(() => 1, { errors: Errors.A() });
 export type _attempts = [
+  Expect<Equal<Tags<typeof keptOne>, 'T.A' | 'System.Unexpected'>>,
+  Expect<Equal<Tags<typeof keptGroups>, 'T.A' | 'U.C' | 'U.D' | 'System.Unexpected'>>,
+  Expect<Equal<Tags<typeof keptOrMapped>, 'T.A' | 'T.HTTPError' | 'System.Cancelled' | 'System.Timeout'>>,
   Expect<Equal<typeof plain, Promise<Result<number, UnexpectedError>>>>,
   Expect<Equal<Tags<typeof mapped>, 'T.A'>>,
   Expect<Equal<Tags<typeof declining>, 'T.A' | 'System.Unexpected'>>,
@@ -286,6 +294,33 @@ export const responses = async () => {
   // @ts-expect-error a Result is not an error
   toErrorResponse(ok(1));
   return fromResponse satisfies typeof received;
+};
+// === Results sent to a client ===
+declare const anyFailure: Result<number, AppError>;
+declare const outcome: Result<{ id: string }, ReturnType<typeof Wire.Plain> | ReturnType<typeof Wire.Hidden> | UnexpectedError>;
+export const sentResults = (): void => {
+  const sent = toClientResult(outcome);
+  const read = fromClientResult(sent, Wire);
+  // A framework that maps the type may lose which errors it had
+  const mapped = fromClientResult(sent as { ok: true; value: string } | { ok: false; problem: never }, Wire.Plain);
+  fromClientResult(sent, [Wire.Plain, Wire.Hidden]);
+  // @ts-expect-error Wire.Hidden is not listed
+  fromClientResult(sent, Wire.Plain);
+  // @ts-expect-error the members of a combined error have to be listed as well
+  fromClientResult(toClientResult(all([outcome, outcome])), [Wire.Plain]);
+  fromClientResult(toClientResult(all([outcome, outcome])), Wire);
+  // A success, and an error of any type, have nothing to list
+  fromClientResult(toClientResult(ok(1)), []);
+  fromClientResult(toClientResult(anyFailure), Wire.Plain);
+  // @ts-expect-error it was defined without a status
+  toClientResult(err(Errors.A()));
+  // @ts-expect-error an error is not a Result
+  toClientResult(Wire.Plain());
+  // Without the library, the object can be read as it is
+  const title = sent.ok ? sent.value.id : sent.problem.title;
+  title satisfies string;
+  read satisfies Result<{ id: string }, typeof received>;
+  mapped satisfies Result<string, AppError>;
 };
 type Fetched<R> = R extends Promise<Result<infer T, infer E>> ? [T, E extends { _tag: infer Tag } ? Tag : never] : never;
 declare const isAddress: (value: unknown) => value is Address;

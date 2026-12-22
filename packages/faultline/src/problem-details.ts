@@ -249,7 +249,8 @@ export function fromProblemDetails(body: unknown, sources: unknown): AppError {
   return restore(body, definitions);
 }
 
-function readField(value: unknown, key: string): unknown {
+/** @internal Reads a field of a value that can be anything. */
+export function readField(value: unknown, key: string): unknown {
   return value !== null && typeof value === 'object' ? safeGet(value, key) : undefined;
 }
 

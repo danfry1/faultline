@@ -226,6 +226,56 @@ export const f = () => load().catch(function (error) {
 `,
     },
   },
+  'names the errors that attempt hides': {
+    before: `import { attemptAsync } from 'faultline';
+import { loadUser } from './errors';
+const limit: number = 1;
+void limit;
+export const f = (id: string) => attemptAsync(() => loadUser(id));
+`,
+    after: {
+      'Keep UserErrors': `import { attemptAsync } from 'faultline';
+import { loadUser, UserErrors } from './errors';
+const limit: number = 1;
+void limit;
+export const f = (id: string) => attemptAsync(() => loadUser(id), { errors: UserErrors });
+`,
+    },
+  },
+  'adds errors to the options of attempt': {
+    before: `import { attemptAsync } from 'faultline';
+import { UserErrors, loadUser } from './errors';
+import { loadCart } from './lib/carts';
+export const f = (id: string, signal: AbortSignal) => attemptAsync(async () => {
+  if (id === '1') throw UserErrors.Banned();
+  return loadCart(id);
+}, { signal });
+void loadUser;
+`,
+    after: {
+      'Keep UserErrors.Banned, CartErrors.Empty': `import { attemptAsync } from 'faultline';
+import { UserErrors, loadUser, CartErrors } from './errors';
+import { loadCart } from './lib/carts';
+export const f = (id: string, signal: AbortSignal) => attemptAsync(async () => {
+  if (id === '1') throw UserErrors.Banned();
+  return loadCart(id);
+}, { errors: [UserErrors.Banned, CartErrors.Empty], signal });
+void loadUser;
+`,
+    },
+  },
+  'completes the errors that attempt keeps': {
+    before: `import { attemptAsync } from 'faultline';
+import { UserErrors, loadUser } from './errors';
+export const f = (id: string) => attemptAsync(() => loadUser(id), { errors: UserErrors.Missing });
+`,
+    after: {
+      'Keep UserErrors.Banned': `import { attemptAsync } from 'faultline';
+import { UserErrors, loadUser } from './errors';
+export const f = (id: string) => attemptAsync(() => loadUser(id), { errors: [UserErrors.Missing, UserErrors.Banned] });
+`,
+    },
+  },
 };
 /** Reported, but there is nothing that is sure to be right. */
 const without: Record<string, string> = {
@@ -238,6 +288,10 @@ export const f: Load = async (id) => { throw UserErrors.Banned(); };
 import { UserErrors } from './errors';
 const list = [UserErrors.Missing];
 export const f = throws(list, async () => { throw UserErrors.Banned(); });
+`,
+  'an option that would need another name': `import { attemptAsync } from 'faultline';
+import { CartErrors as errors, loadUser } from './errors';
+export const f = attemptAsync(() => loadUser('1'), { errors });
 `,
 };
 
@@ -293,7 +347,7 @@ test('the code they leave compiles, and is not reported again', () => {
 
 test('makes no suggestion when it could be wrong', () => {
   const messages = lint(byIndex(Object.values(without), 'without'));
-  expect(Object.values(messages).map((found) => found.map(({ suggestions = [] }) => suggestions.length))).toEqual([[0], [0]]);
+  expect(Object.values(messages).map((found) => found.map(({ suggestions = [] }) => suggestions.length))).toEqual([[0], [0], [0]]);
 }, 30_000);
 
 test('Oxlint applies them with --fix-suggestions', () => {

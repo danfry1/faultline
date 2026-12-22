@@ -1,4 +1,5 @@
 import type { APIRequestGenerator, Checker, Signature, Type } from '@typescript/native/sync';
+import type { Node } from '@typescript/native/ast';
 import { ts } from './compiler';
 
 /**
@@ -100,6 +101,25 @@ export const factoryTags = remembered<string[]>(function* (checker, type) {
   const output = (yield* type.getProperties.gen()).find(({ name }) => name.startsWith('__@ErrorOutput@'));
   return output ? yield* errorTags(checker, yield* checker.getTypeOfSymbol.gen(output)) : [];
 });
+
+/** The tags of a factory, a group, or a list of either, as `narrowError` and `attempt` take them. */
+export function* sourceTags(checker: Checker, node: Node): Question<string[]> {
+  if (ts.isArrayLiteralExpression(node)) {
+    const tags: string[] = [];
+    for (const element of node.elements) {
+      tags.push(...(yield* sourceTags(checker, ts.isSpreadElement(element) ? element.expression : element)));
+    }
+    return tags;
+  }
+  const type = yield* checker.getTypeAtLocation.gen(node);
+  if (!canHaveMembers(type) || !type.isTypeReference() || !(yield* isList(checker, type))) return yield* factoryTags(checker, type);
+  // A list that is kept in a variable
+  const tags: string[] = [];
+  for (const element of yield* checker.getTypeArguments.gen(type)) {
+    for (const member of yield* membersOf(element)) tags.push(...(yield* factoryTags(checker, member)));
+  }
+  return tags;
+}
 
 /** Whether a value of this type is a Result, or a list of them. */
 export const containsResult: Ask<boolean> = remembered<boolean>(function* (checker, type): Question<boolean> {

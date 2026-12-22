@@ -11,6 +11,7 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `Infer<T>` | Extract the error type from a factory or group |
 | `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
 | `ErrorOutput` | Symbol key for error type extraction |
+| `SystemErrors` | The errors that faultline creates itself, such as `System.Unexpected` |
 
 ## Result
 
@@ -48,10 +49,11 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 
 | Export | Description |
 |---|---|
-| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result`. `errors` names yours to keep |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `throws(errors, fn)` | Declare which errors an async function throws |
+| `TypedPromise<T, E>` | The same as a type, for interfaces and declarations |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |
 | `isAppError(e)` | Type guard for `AppError` |
 | `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |
@@ -71,6 +73,8 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `toClientResult(result, options?)` | Client-safe plain object of a `Result`, for server actions and RPC |
+| `fromClientResult(sent, sources)` | Restore that `Result`, with typed errors |
 | `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |

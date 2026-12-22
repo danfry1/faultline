@@ -387,6 +387,13 @@ const user = await attemptAsync(() => db.users.create({ email }), {
 
 Whatever was thrown is kept as the error's `.cause`.
 
+If the code throws your own errors, name them in `errors` to keep them. Any that you leave out becomes `System.Unexpected`:
+
+```ts
+const user = await attemptAsync(() => loadUser(id), { errors: UserErrors.NotFound });
+// Result<User, User.NotFound | System.Unexpected>
+```
+
 Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
 
 ```ts
@@ -569,6 +576,8 @@ if (isErr(result)) {
 }
 ```
 
+Server actions and RPC calls have no `Response`. Return `toClientResult(result)` from those, and read it with `fromClientResult(await signUp(form), SignupErrors)`. It does not compile if the server can send a 4xx error that `SignupErrors` leaves out. See [the guide](https://danfry1.github.io/faultline/docs/server-and-client.html#without-a-response).
+
 To document the same responses in OpenAPI, spread `errorResponses(SignupErrors)` from `faultline/openapi` into the operation's `responses`. See [the guide](https://danfry1.github.io/faultline/docs/server-and-client.html#document-it-with-openapi).
 
 `fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
@@ -678,7 +687,7 @@ Stacks are captured in every environment. Creating an error costs a few microsec
 |---|---|
 | `faultline/no-unused-result` | Disallow ignoring a returned `Result`, which loses its error (on in every preset) |
 | `faultline/no-raw-throw` | Enforce typed error factories over `throw new Error()` |
-| `faultline/uncovered-catch` | Ensure catch blocks handle all throwable error types |
+| `faultline/uncovered-catch` | Ensure catch blocks and `attempt` keep all throwable error types |
 | `faultline/throw-type-mismatch` | Detect drift between the errors a function throws and the ones it lists in `throws` |
 
 **Known limitations:** see [`eslint-plugin-faultline/LIMITATIONS.md`](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) for patterns the rules can't currently detect.
@@ -743,6 +752,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `Infer<T>` | Extract the error type from a factory or group |
 | `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
 | `ErrorOutput` | Symbol key for error type extraction |
+| `SystemErrors` | The errors that faultline creates itself, such as `System.Unexpected` |
 
 ### Result
 
@@ -780,10 +790,11 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 
 | Export | Description |
 |---|---|
-| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result`. `errors` names yours to keep |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `throws(errors, fn)` | Declare which errors an async function throws |
+| `TypedPromise<T, E>` | The same as a type, for interfaces and declarations |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |
 | `isAppError(e)` | Type guard for `AppError` |
 | `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |
@@ -804,6 +815,8 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `toClientResult(result, options?)` | Client-safe plain object of a `Result`, for server actions and RPC |
+| `fromClientResult(sent, sources)` | Restore that `Result`, with typed errors |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |
 | `serializeResult(result)` | Serialize a `Result` |

@@ -48,6 +48,15 @@ The same goes for `loadAccount(id).catch(() => null)`.
 
 End the block with `throw e` to pass on what you do not handle, keep the error as the cause of another one, or give it to a function that handles it, such as `return errorResponse(e)`. Logging it does not count. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
 
+`attempt` and `attemptAsync` are checked as well, because they turn every error that `errors` does not name into `System.Unexpected`:
+
+```ts
+const account = await attemptAsync(() => loadUser(id)); // reported if loadUser declares errors
+const kept = await attemptAsync(() => loadUser(id), { errors: UserErrors });
+```
+
+An error given to `mapUnknown` counts as handled.
+
 ### throw-type-mismatch
 
 Reports a function that throws an error missing from its `throws` list, itself or through a function it calls.
@@ -62,6 +71,7 @@ Editors offer these for a report, and `oxlint --fix-suggestions` applies the fir
 | A catch block ignores every error | Keep the block for the errors it can get, and rethrow anything else. Or rethrow those errors |
 | A catch block handles some errors and drops others | Rethrow the others |
 | `narrowError` is not given every error | Add the missing ones |
+| `attempt` hides errors | Name them in `errors` |
 
 The first one for a catch block also stops it from hiding bugs:
 
@@ -138,6 +148,18 @@ User errors.ts
 A route has the path of the router it is part of, and the nearest error handler gets its errors. In Express, `next(error)` and `.catch(next)` count as passing one on. If an app has no error handler, the error `ends in` the route, and the framework answers with a response of its own.
 
 Express 4 does not catch what an `async` route throws, so wrap those routes or call `next`. The command assumes Express 5, which does.
+
+### Next.js
+
+Route handlers, pages, layouts and server actions are shown by what they are: `GET /api/users/:id`, `page /users`, `signUp action`. Errors of pages, and of the server components in them, are followed to the nearest `error.tsx`.
+
+`check` reports what does not reach the browser as you would expect:
+
+- a route handler that throws an error with a 4xx status, as Next.js answers with a 500
+- a server action that throws one, as Next.js hides what it says
+- a server action that returns a `Result`, which is an error, as the browser never gets the value
+
+[Server and client](./server-and-client.md#nextjs) shows what to do instead.
 
 ### Look up one error
 

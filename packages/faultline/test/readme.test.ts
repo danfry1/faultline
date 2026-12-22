@@ -12,6 +12,13 @@ test('the published README is the same as the repository README', async () => {
   expect(published === readme).toBe(true);
 });
 
+test('the API reference has every export', async () => {
+  const reference = await Bun.file(`${root}docs/api.md`).text();
+  for (const text of [reference, readme.slice(readme.indexOf('## API Reference'))]) {
+    expect(Object.keys(faultline).filter((name) => !new RegExp(`\\b${name}\\b`).test(text))).toEqual([]);
+  }
+});
+
 const documents: Record<string, string> = { 'README.md': readme };
 for (const name of new Bun.Glob('*.md').scanSync(`${root}docs`)) {
   documents[`docs/${name}`] = await Bun.file(`${root}docs/${name}`).text();
@@ -53,6 +60,8 @@ declare const db: {
 };
 declare function getUser(id: string | Request): Result<User, Infer<typeof UserErrors.NotFound>>;
 declare function findUser(id: string): Promise<Result<User, Infer<typeof UserErrors.NotFound>>>;
+/** The same, but it throws */
+declare function loadUser(id: string): Promise<User>;
 declare function loadCart(id: string): Promise<Result<Cart, Infer<typeof CartErrors.NotFound>>>;
 declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors.Declined>>>;
 declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
@@ -62,7 +71,13 @@ declare function validateAge(age: string): Result<number, Infer<typeof UserError
 declare function legacyFindUser(id: string): {
   match<A, B>(onOk: (user: User) => A, onErr: (error: { type: 'NotFound'; userId: string }) => B): A | B;
 };
+declare function signUp(form: FormData): Promise<ClientResult<User, Infer<typeof SignupErrors>>>;
+declare function useActionState<State, Payload>(
+  action: (state: Awaited<State>, payload: Payload) => State | Promise<State>, initial: Awaited<State>,
+): [state: Awaited<State>, dispatch: (payload: Payload) => void, isPending: boolean];
+declare function unstable_rethrow(thrown: unknown): void;
 declare function isUniqueViolation(thrown: unknown): boolean;
+declare function createUser(form: FormData): Promise<Result<User, Infer<typeof SignupErrors>>>;
 declare function createProfile(userId: string): Promise<User>;
 declare function respondWith(error: AppError): void;
 declare function logUnmappedError(error: AppError): void;
@@ -89,7 +104,7 @@ declare const result: Result<User, Infer<typeof UserErrors.NotFound> | Infer<typ
 declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>;
 `;
 
-const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'StandardSchema', 'TypedPromise'];
+const TYPES = ['AppError', 'Boundary', 'ClientResult', 'Infer', 'Result', 'StandardSchema', 'TypedPromise'];
 const HEADER = `import { expectErr, expectErrTag, expectOk, expectThrown } from 'faultline/test';
 import { errorResponses } from 'faultline/openapi';
 import { ${Object.keys(faultline).join(', ')} } from 'faultline';
