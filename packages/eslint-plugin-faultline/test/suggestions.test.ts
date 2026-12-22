@@ -303,7 +303,9 @@ test('Oxlint applies them with --fix-suggestions', () => {
   for (const [name, text] of Object.entries({ ...support, ...byIndex(fixed, 'case') })) writeFileSync(join(directory, name), text);
   writeFileSync(join(directory, 'oxlintrc.json'), JSON.stringify({ jsPlugins: ['../plugin.mjs'], categories: { correctness: 'off' }, rules: RULES }));
   const { stdout, status } = node(join(root, 'node_modules/oxlint/bin/oxlint'), '-c', join(directory, 'oxlintrc.json'), '--fix-suggestions', directory);
-  expect({ stdout, status }).toEqual({ stdout: '', status: 0 });
+  // Whether there is a summary depends on where it runs
+  expect(stdout).not.toContain('faultline(');
+  expect(status).toBe(0);
   const texts = fixed.map((_, i) => readFileSync(join(directory, `case${i}.ts`), 'utf8'));
   expect(texts).toEqual(Object.values(cases).map(({ after }) => Object.values(after)[0]!));
 }, 30_000);
