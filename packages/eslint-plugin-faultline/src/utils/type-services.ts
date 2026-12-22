@@ -59,7 +59,10 @@ function createNodeFinder(file: SourceFile): TypeServices['toTs'] {
         node.type === 'FunctionExpression' ||
         node.type === 'ArrowFunctionExpression') &&
       node.body.type === 'BlockStatement';
-    const [start, end] = isBlockFunction ? node.body.range : node.range;
+    // In `const limit: number = 1`, ESTree counts the annotation as part of the name
+    const [start, end] = isBlockFunction ? node.body.range
+      : node.type === 'Identifier' ? [node.range[0], node.range[0] + node.name.length]
+      : node.range;
     const found = byRange.get(`${start}:${end}`);
     if (!found) {
       throw new Error(`eslint-plugin-faultline: no TypeScript node for ${node.type} at ${file.fileName}:${node.loc.start.line}`);

@@ -229,11 +229,15 @@ export const f = () => load().catch(function (error) {
   'names the errors that attempt hides': {
     before: `import { attemptAsync } from 'faultline';
 import { loadUser } from './errors';
+const limit: number = 1;
+void limit;
 export const f = (id: string) => attemptAsync(() => loadUser(id));
 `,
     after: {
       'Keep UserErrors': `import { attemptAsync } from 'faultline';
 import { loadUser, UserErrors } from './errors';
+const limit: number = 1;
+void limit;
 export const f = (id: string) => attemptAsync(() => loadUser(id), { errors: UserErrors });
 `,
     },
