@@ -88,19 +88,7 @@ const GET = withErrors(async (request) => Response.json(await getUser(request)))
 
 `redirect` and `notFound` work by throwing, and `unstable_rethrow` lets Next.js have those. Without it, a redirect becomes a 500.
 
-Server actions cannot send an error or a `Result` to the browser. In production, Next.js removes the message and data of an error that is thrown, and a successful `Result` arrives as an empty list. Return the value, or the problem:
-
-```ts
-// 'use server'
-async function findUserAction(id: string) {
-  const result = await findUser(id);
-  return isErr(result) ? { problem: toProblemDetails(result.error) } : { user: result.value };
-}
-
-// In the component
-const response = await findUserAction(id);
-if (response.problem) showBanner(fromProblemDetails(response.problem, UserErrors).message);
-```
+Server actions cannot send an error or a `Result` to the browser. In production, Next.js removes the message and data of an error that is thrown, and a successful `Result` arrives as an empty list. Return `toClientResult(result)`, as [the next section](#without-a-response) shows.
 
 [`npx faultline check`](./linting.md#nextjs) finds the route handlers and actions that get this wrong.
 
@@ -168,6 +156,46 @@ if (isErr(result)) {
 Without `fetch`, give the parsed body to `fromProblemDetails(body, SignupErrors)`. With axios that is `thrown.response?.data`.
 
 Narrow received errors by `_tag`. `isErrorTag` and `narrowError` describe the full server-side `data`.
+
+## Without a `Response`
+
+A server action, an RPC call or a message to another window has no status code to tell a success from a failure. `toClientResult` turns a `Result` into a plain object that is safe to send, and `fromClientResult` turns it back:
+
+```ts
+// 'use server'
+async function signUp(form: FormData) {
+  return toClientResult(await createUser(form));
+}
+
+// In the component
+const result = fromClientResult(await signUp(form), SignupErrors);
+// Result<User, Signup.InvalidField | Signup.EmailTaken | …>
+```
+
+- **The same is hidden as in a response.** The object is `{ ok: true, value }` or `{ ok: false, problem }`, where `problem` is what `toProblemDetails` makes of the error.
+- **The compiler checks the definitions.** If the action can send a 4xx error that is not in `SignupErrors`, `fromClientResult` does not compile and names it.
+- **The value is sent as it is**, so return only what the client may see.
+
+With `useActionState`, name the type of the state. React cannot infer it from an action whose first parameter is `unknown`:
+
+```ts
+type Sent = Awaited<ReturnType<typeof signUp>> | null;
+const [sent, submit] = useActionState<Sent, FormData>((_, form) => signUp(form), null);
+const result = sent && fromClientResult(sent, SignupErrors);
+```
+
+If the function throws instead of returning a `Result`, name the errors to keep. Any other becomes `System.Unexpected`:
+
+```ts
+const user = await attemptAsync(() => loadUser(id), { mapUnknown: (thrown) => narrowError(thrown, UserErrors) });
+return toClientResult(user);
+```
+
+In Next.js, call `redirect` and `notFound` outside of `attemptAsync`, because they work by throwing.
+
+A call that never reaches the server still rejects in the browser, as before.
+
+Do not use `serializeResult` for this. It includes everything about the error.
 
 ## Document it with OpenAPI
 

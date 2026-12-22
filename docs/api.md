@@ -71,6 +71,8 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `toClientResult(result, options?)` | Client-safe plain object of a `Result`, for server actions and RPC |
+| `fromClientResult(sent, sources)` | Restore that `Result`, with typed errors |
 | `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |

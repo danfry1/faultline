@@ -11,7 +11,7 @@ import { gzipSync } from 'node:zlib';
 import ts from 'typescript';
 
 const LIMITS = {
-  'everything': 7_700,
+  'everything': 8_400,
   'throw and catch': 3_600,
   'browser client': 4_650,
   'type instantiations': 543_000,

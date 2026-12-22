@@ -84,6 +84,8 @@ export type { TypedPromise } from './typed-promise';
 export { fromProblemDetails, toProblemDetails } from './problem-details';
 export { fromErrorResponse, toErrorResponse } from './error-response';
 export type { ErrorResponseOptions, ResponseBody } from './error-response';
+export { fromClientResult, toClientResult } from './client-result';
+export type { ClientResult } from './client-result';
 export { fetchResult } from './fetch-result';
 export type { BodyCheck, FetchResultOptions } from './fetch-result';
 export type { ProblemDetails, ProblemDetailsOptions, ProblemItem } from './problem-details';

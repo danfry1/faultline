@@ -31,7 +31,7 @@ export interface ErrorEntry {
   readonly createdAt: readonly Place[];
   /** Where the code names this error to deal with it. */
   readonly handledAt: readonly Place[];
-  /** Functions that send it to clients, with `toErrorResponse` or `toProblemDetails`. */
+  /** Functions that send it to clients, with `toErrorResponse`, `toProblemDetails` or `toClientResult`. */
   readonly sentBy: readonly string[];
   /** Functions that call something that fails with this error, and neither name it, send it nor fail with it. */
   readonly endsIn: readonly string[];
@@ -203,7 +203,7 @@ const calleeName = (node: TS.Node): string | undefined =>
 const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
 
 /** Functions of faultline that turn an error into what a client gets. */
-const SENDS = new Set(['toErrorResponse', 'toProblemDetails']);
+const SENDS = new Set(['toErrorResponse', 'toProblemDetails', 'toClientResult']);
 
 /** Whether this declares a function under a name that others can call. */
 function declaresFunction(node: TS.Node): boolean {
@@ -816,9 +816,11 @@ export function analyzeProject(directory: string): Overview {
   /** Records the errors that are arguments of `call`, as in `toErrorResponse(error)` or `respond(error)`. */
   function addGiven(call: TS.CallExpression, checker: Checker): void {
     const around = functions.get(functionAround(call) ?? '');
-    const to = SENDS.has(calleeName(call) ?? '') ? 'client' : resolveFunction(call.expression, checker);
+    const name = calleeName(call) ?? '';
+    const to = SENDS.has(name) ? 'client' : resolveFunction(call.expression, checker);
     if (!around || !to) return;
-    const tags = call.arguments.flatMap((argument) => valueTags(checker, checker.getTypeAtLocation(argument)));
+    const read = name === 'toClientResult' ? failureTags : valueTags;
+    const tags = call.arguments.flatMap((argument) => read(checker, checker.getTypeAtLocation(argument)));
     if (tags.length > 0) around.gives.push({ to, tags });
   }
 
@@ -1060,7 +1062,7 @@ export function analyzeProject(directory: string): Overview {
       if (kind === 'action' && isResult) {
         problems.push({
           severity: 'error', code: 'result-from-action', ...at,
-          message: `The ${entry.name} returns a Result, which cannot be sent to the browser: a success arrives as an empty list. Return its value, or toProblemDetails(error).`,
+          message: `The ${entry.name} returns a Result, which cannot be sent to the browser: a success arrives as an empty list. Return toClientResult(result) instead.`,
         });
       }
       for (const tag of answered.has(id) ? [] : leaks.get(id) ?? []) {
@@ -1070,7 +1072,7 @@ export function analyzeProject(directory: string): Overview {
         problems.push({
           severity: 'warning', code: 'unanswered-error', ...at,
           message: kind === 'action'
-            ? `${tag} is thrown by the ${entry.name}, and Next.js hides what it says. Return toProblemDetails(error) instead.`
+            ? `${tag} is thrown by the ${entry.name}, and Next.js hides what it says. Return toClientResult(err(error)) instead.`
             : `${tag} is thrown by ${entry.name}, which answers with a bare 500 instead of ${error.status}. Return toErrorResponse(error) instead.`,
         });
       }
