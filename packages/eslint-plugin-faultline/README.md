@@ -60,7 +60,7 @@ Reports a `Result` or `Promise<Result>` that nothing receives, such as `await sa
 
 ### `no-raw-throw`
 
-Flags `throw new Error(...)` (and other raw throws) in favor of typed faultline factories. With `{ allowAppErrors: true }`, throwing an existing `AppError` factory result is allowed — only un-typed throws are reported. At Stage 3 (`all`), all throws are reported in favor of `Result`/`attempt`.
+Flags `throw new Error(...)` (and other raw throws) in favor of typed faultline factories. With `{ allowAppErrors: true }`, throwing a faultline error is allowed, whether it is created there or comes from a variable, and only throws without a type are reported. At Stage 3 (`all`), all throws are reported in favor of `Result`/`attempt`.
 
 ### `uncovered-catch`
 

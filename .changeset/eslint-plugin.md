@@ -25,5 +25,5 @@ The rules run in Oxlint as well as ESLint, find far more, and suggest fixes.
 - `throw-type-mismatch` checks overloads, returned calls, ternaries and class properties, and ignores errors that the function catches itself.
 - Both follow errors through `Promise.all`, async callbacks and promises that are awaited later.
 - `no-raw-throw` says so when a definition is thrown without calling it, as in `throw UserErrors.NotFound`.
-- `no-raw-throw` allows rethrowing the caught error, and helpers that take a `never`.
+- `no-raw-throw` allows throwing a variable that holds a typed error, such as the result of `narrowError`, rethrowing the caught error, and helpers that take a `never`.
 - `import faultline from 'eslint-plugin-faultline'` works in ES modules, and the package includes its README.
