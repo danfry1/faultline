@@ -29,6 +29,16 @@ export async function rethrownLater() {
   try { return item(); } catch { return await load('2'); }
 }
 const item = () => 1;
+export async function stored() {
+  const first = load('1');
+  const second = load('2');
+  return [await first, await second];
+}
+export async function storedList() {
+  const first = load('1');
+  return (await Promise.all([first])).length;
+}
+export const mapped = async (ids: string[]) => (await Promise.all(ids.map(load))).length;
 export class Client {
   async load() { return (await load('1')).length; }
 }
@@ -40,6 +50,10 @@ export async function caught() {
 export const swallowed = () => load('1').catch(() => null);
 export const twoHandlers = () => load('1').then((x) => x, () => null);
 export const handler = () => useQuery({ queryFn: () => load('1') });
+export async function storedAndCaught() {
+  const first = load('1');
+  try { return await first; } catch { return null; }
+}
 export function started() {
   void load('1');
 }

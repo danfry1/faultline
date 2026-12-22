@@ -58,7 +58,7 @@ This is intentional design, not a bug — listed here so the asymmetry is clear.
 
 ### Calls it cannot see through
 
-The errors of awaited and returned calls are checked, including in ternaries, `a ?? b`, and array literals in `Promise.all` and `Promise.race`. A promise stored in a variable and awaited later, or `Promise.all(ids.map(load))`, is not.
+The errors of awaited and returned promises are checked, including in ternaries, `a ?? b`, `Promise.all` and `Promise.race`, and when the promise was stored in a variable first. The type has to say `TypedPromise`: `Promise.all(ids.map(load))` is checked, but `Promise.all(ids.map(async (id) => load(id)))` is not, because an `async` function without `throws` returns a plain `Promise`.
 
 ### Dynamic throws of unknown-type values
 

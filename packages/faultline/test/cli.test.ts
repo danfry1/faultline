@@ -67,8 +67,8 @@ describe('faultline', () => {
 
     expect(errors.find(({ tag }) => tag === 'Feed.Down')).toMatchObject({
       visible: true,
-      undeclaredBy: ['awaited', 'arrow', 'batch', 'outsideTry', 'rethrownLater', 'Client.load'],
-      endsIn: ['caught', 'swallowed', 'twoHandlers', 'handler', 'started'],
+      undeclaredBy: ['awaited', 'arrow', 'batch', 'outsideTry', 'rethrownLater', 'stored', 'storedList', 'mapped', 'Client.load'],
+      endsIn: ['caught', 'swallowed', 'twoHandlers', 'handler', 'storedAndCaught', 'started'],
     });
     expect(functions.find(({ name }) => name === 'load')?.errors).toEqual(['Feed.Closed', 'Feed.Down', 'Feed.Late']);
   });
@@ -76,7 +76,7 @@ describe('faultline', () => {
   test('shows once what all errors of a group have in common', () => {
     const { stdout } = faultline(fixture('passing-app'));
     expect(stdout.match(/swallowed/g)).toHaveLength(1);
-    expect(stdout).toContain('Feed index.ts\n  All of them\n    undeclared  awaited, arrow');
+    expect(stdout).toContain('Feed index.ts\n  All of them\n    undeclared  awaited\n                arrow');
     expect(stdout).toContain('  Down  503  clients see the message\n    created     load (index.ts:');
     // The name is told apart by its file, which the location has already
     expect(stdout).not.toContain('(index.ts) (index.ts');

@@ -219,6 +219,16 @@ function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string)
   return used;
 }
 
+const isReference = (node: TS.Node): node is TS.Identifier | TS.PropertyAccessExpression =>
+  ts.isIdentifier(node) || ts.isPropertyAccessExpression(node);
+
+/** Whether it is the `user` in `await user`, `return user`, `() => user` or `[user, posts]`. */
+const isAwaitedOrReturned = (node: TS.Node): boolean =>
+  ts.isAwaitExpression(node.parent) ||
+  ts.isReturnStatement(node.parent) ||
+  ts.isArrayLiteralExpression(node.parent) ||
+  (ts.isArrowFunction(node.parent) && node.parent.body === node);
+
 /** Whether the function around this takes a `never`, as `assertNever(value: never)` does. */
 function provesUnreachable(node: TS.Node): boolean {
   for (let current: TS.Node | undefined = node; current; current = current.parent) {
@@ -294,6 +304,8 @@ export function analyzeProject(directory: string): Overview {
     rejects: ReadonlySet<string>;
     /** The callees whose thrown errors leave this function. */
     unguarded: Set<string>;
+    /** Tags of the promises started earlier that fail in this function and leave it. */
+    passed: Set<string>;
   }>();
   const boundaries: BoundaryEntry[] = [];
   const rawThrows: RawThrow[] = [];
@@ -358,6 +370,7 @@ export function analyzeProject(directory: string): Overview {
         callees: new Set(),
         rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
         unguarded: new Set(),
+        passed: new Set(),
       });
     }
     return undefined;
@@ -381,12 +394,10 @@ export function analyzeProject(directory: string): Overview {
       if (output) {
         for (const tag of errorTags(checker, output)) errorEntry(tag).createdAt.push(placeOf(node));
       } else {
-        const target = resolveFunction(node.expression, checker);
-        const around = target && functionAround(node);
-        if (around && around !== target) {
-          functions.get(around)?.callees.add(target);
-          if (escapes(node, around, idOf)) functions.get(around)?.unguarded.add(target);
-        }
+        addCall(node, node.expression, checker);
+        // `ids.map(load)` calls `load` too
+        const [callback] = node.arguments;
+        if (callback && callee && PASSES_ON.has(callee) && isReference(callback)) addCall(node, callback, checker);
       }
       const [, source] = node.arguments;
       if (callee === 'isErrorTag' && source && !isText(source)) {
@@ -405,12 +416,27 @@ export function analyzeProject(directory: string): Overview {
       if (thrown && ts.isNewExpression(thrown) && !provesUnreachable(node)) {
         rawThrows.push({ type: thrown.expression.getText(), ...placeOf(node) });
       }
+    } else if (isReference(node) && isAwaitedOrReturned(node)) {
+      const around = functionAround(node);
+      const tags = around && escapes(node, around, idOf) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
+      for (const tag of tags) functions.get(around ?? '')?.passed.add(tag);
+      return undefined;
     } else if (isText(node) && !ts.isLiteralTypeNode(node.parent)) {
       // `case 'User.NotFound'`, `=== 'User.NotFound'`, `match({ 'User.NotFound': … })`, `catchTag('User.NotFound', …)`
       literals.push({ tag: node.text, place: placeOf(node) });
     }
     return undefined;
   });
+
+  /** Records that the function around `call` calls `target`. */
+  function addCall(call: TS.CallExpression, target: TS.Expression, checker: Checker): void {
+    const id = resolveFunction(target, checker);
+    const around = id && functionAround(call);
+    const caller = around && around !== id ? functions.get(around) : undefined;
+    if (!id || !around || !caller) return;
+    caller.callees.add(id);
+    if (escapes(call, around, idOf)) caller.unguarded.add(id);
+  }
 
   function visitCreations(node: TS.Node, checker: Checker): void {
     if (ts.isCallExpression(node)) {
@@ -516,8 +542,8 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
-  for (const { entry, callees, unguarded } of functions.values()) {
-    const passing = new Set([...unguarded].flatMap((id) => [...(functions.get(id)?.rejects ?? [])]));
+  for (const { entry, callees, unguarded, passed } of functions.values()) {
+    const passing = new Set([...passed, ...[...unguarded].flatMap((id) => [...(functions.get(id)?.rejects ?? [])])]);
     const failing = [...callees].flatMap((id) => functions.get(id)?.entry ?? []).filter((callee) => callee.errors.length > 0);
     entry.calls = unique(failing.map((callee) => callee.name));
     for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors)])) {
