@@ -65,7 +65,7 @@ Users of the library then get the errors in the types, and recognize one with `i
 
 - **Put faultline in `dependencies`.** The types of your functions refer to it. It does not matter if an app ends up with two copies, as each recognizes the errors of the other.
 - **Pick a namespace of your own**, such as the name of the package. Tags are how errors are told apart, so two libraries that both define `File.Missing` cannot be.
-- **Treat tags, codes and the names in `data` as part of your API.** Renaming one breaks code that handles it. [`npx faultline diff`](./linting.md#command-line) lists what a branch changes.
+- **Treat tags, codes and the names in `data` as part of your API.** Renaming one breaks code that handles it. [`npx faultline diff`](./command-line.md#review-what-a-branch-changes) lists what a branch changes.
 
 ## See where errors end
 

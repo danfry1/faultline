@@ -2,15 +2,15 @@
 
 Everything is exported from `faultline`, except the [test helpers](./testing.md) and `errorResponses`.
 
-## Error Definition
+## Definitions
 
 | Export | Description |
 |---|---|
-| `defineError(def)` | Create a single error factory |
-| `defineErrors(namespace, defs)` | Create a group of error factories under a namespace |
-| `Infer<T>` | Extract the error type from a factory or group |
+| `defineError(def)` | Define one error |
+| `defineErrors(namespace, defs)` | Define a group of errors, with a namespace |
+| `Infer<T>` | The type of an error, or of any error in a group |
 | `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
-| `ErrorOutput` | Symbol key for error type extraction |
+| `ErrorOutput` | The key that `Infer` reads. You only need it to write types like `Infer` yourself |
 | `SystemErrors` | The errors that faultline creates itself, such as `System.Unexpected` |
 
 ## Result
@@ -19,9 +19,9 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 |---|---|
 | `ok(value)` | Create a success result |
 | `err(error)` | Create a failure result |
-| `isOk(result)` / `isErr(result)` | Type guard narrowing |
+| `isOk(result)` / `isErr(result)` | Whether it is a success or a failure |
 
-## Result Methods
+## Result methods
 
 | Method | Description |
 |---|---|
@@ -29,14 +29,14 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `.mapErr(fn)` | Transform the error |
 | `.andThen(fn)` | Chain to another Result-returning function |
 | `.catchTag(tag, fn)` | Recover from a specific error tag |
-| `.match(handlers)` | Pattern match on success/failure |
+| `.match(handlers)` | Handle each case |
 | `.tap(fn)` / `.tapError(fn)` | Side effects without changing the result |
 | `.withContext(frame)` | Add a context frame to the error |
 | `.unwrap()` | Extract value or throw |
 | `.unwrapOr(fallback)` | Extract value or use fallback |
 | `.toJSON()` | Serialize; the error is made JSON-safe, the value is passed through |
 
-## Composition
+## Several results
 
 | Export | Description |
 |---|---|
@@ -46,46 +46,65 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `transaction(run)` | Run a database transaction that rolls back on an err |
 | `all(results)` | Collect every value, or every error as `System.Combined` |
 
-## Error Handling
+## Code that throws
 
 | Export | Description |
 |---|---|
-| `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result`. `errors` names yours to keep |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`. The same, with optional `signal` |
-| `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
+| `attempt(fn, options?)` | Run a function and return a `Result`, also when it throws. `errors` names yours to keep |
+| `attemptAsync(fn, options?)` | The same for an async function, with an optional `signal` |
+| `fromUnknown(thrown, options?)` | Make an `AppError` of anything. One that already is stays as it is |
 | `throws(errors, fn)` | Declare which errors an async function throws |
 | `TypedPromise<T, E>` | The same as a type, for interfaces and declarations |
-| `narrowError(e, groups)` | Type-narrow a caught value against error groups |
-| `isAppError(e)` | Type guard for `AppError` |
-| `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |
+| `narrowError(e, groups)` | One typed union for these errors, and `System.Unexpected` for anything else |
+| `isAppError(e)` | Whether it is a faultline error |
+| `isErrorTag(e, source)` | Whether it is this error, or one of this group. Also takes a tag |
 
 ## Boundaries
 
 | Export | Description |
 |---|---|
-| `defineBoundary({ name, from, map })` | Create an exhaustive error mapping between layers |
+| `defineBoundary({ name, from, map })` | Map each error of one group to another |
 
-## Serialization
+## Server and client
 
 | Export | Description |
 |---|---|
-| `toErrorResponse(thrown, options?)` | Client-safe `Response` with that body, its status and content type |
+| `toErrorResponse(thrown, options?)` | A `Response` that is safe to send to a client |
+| `toProblemDetails(thrown, options?)` | Only the body of that response, in the RFC 9457 format |
 | `fetchResult(url, { errors, data, …init })` | `fetch` that returns the checked body or a typed error |
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
-| `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
-| `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
-| `toClientResult(result, options?)` | Client-safe plain object of a `Result`, for server actions and RPC |
-| `fromClientResult(sent, sources)` | Restore that `Result`, with typed errors |
+| `fromProblemDetails(body, sources)` | The same, from a body that is already parsed |
+| `toClientResult(result, options?)` | A plain object that is safe to send, for server actions and RPC |
+| `fromClientResult(sent, sources)` | Turn that object back into a `Result` with typed errors |
 | `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
-| `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
-| `deserializeError(data)` | Restore from serialized form |
-| `serializeResult(result)` | Serialize a `Result` |
-| `deserializeResult(data)` | Restore from serialized form |
+
+## Logs and services
+
+| Export | Description |
+|---|---|
+| `serializeError(error)` | Plain data with everything about the error, except what you redact |
+| `deserializeError(data)` | Turn it back into an error, in a `Result` |
+| `serializeResult(result)` | The same for a whole `Result` |
+| `deserializeResult(data)` | Turn it back into a `Result` |
 
 ## Configuration
 
 | Export | Description |
 |---|---|
-| `configureErrors(options)` | Set global stack capture and redaction paths |
-| `getErrorConfig()` | Read current config (frozen) |
-| `resetErrorConfig()` | Reset to defaults (useful in tests) |
+| `configureErrors(options)` | Set `redactPaths` and `captureStack` for the whole program |
+| `getErrorConfig()` | The current settings |
+| `resetErrorConfig()` | Go back to the defaults, for example after a test |
+
+## System errors
+
+Faultline creates these itself. You can handle them like your own:
+
+| Factory | Tag | When |
+|---|---|---|
+| `SystemErrors.Unexpected` | `System.Unexpected` | Something was thrown that is not one of your errors |
+| `SystemErrors.Timeout` | `System.Timeout` | `AbortSignal.timeout()` ran out |
+| `SystemErrors.Cancelled` | `System.Cancelled` | Another signal was aborted |
+| `SystemErrors.SerializationFailed` | `System.SerializationFailed` | `deserializeError` or `deserializeResult` got something else |
+| `SystemErrors.BoundaryViolation` | `System.BoundaryViolation` | A boundary got an error that is not in its `map` |
+
+`all()` makes a `System.Combined` when several Results fail. List its members with `flattenErrors`.
