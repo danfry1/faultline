@@ -9,6 +9,8 @@ npm install faultline
 npm install -D eslint-plugin-faultline  # recommended
 ```
 
+The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
+
 ## Define your errors
 
 ```ts
@@ -74,6 +76,24 @@ export default defineConfig({
 ```
 
 Using ESLint? [The setup is much the same](./linting.md#eslint). It now points out every `throw new Error(…)`, so you can replace them as you go. [Linting](./linting.md) describes the stricter presets.
+
+## See where your errors go
+
+```bash
+npx faultline
+```
+
+It lists every error, the functions it goes through, and where it is handled:
+
+```
+User errors.ts
+  NotFound  404
+    created     getUser (users.ts:9)
+    handled     showUser (users.ts:17)
+    undeclared  getUser
+```
+
+`undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./linting.md#command-line).
 
 ## Where to go next
 

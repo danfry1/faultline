@@ -53,6 +53,7 @@ export function withBase<T>(directory: string, ref: string, use: (directory: str
   if (top === undefined) throw new GitError(`${directory} is not in a git repository.`);
   const root = realpathSync(top);
   const commit = git(root, ['rev-parse', '--verify', '--quiet', '--end-of-options', `${ref}^{commit}`]);
+  if (commit === undefined && ref === 'HEAD') throw new GitError('This repository has no commits yet, so there is nothing to compare with.');
   if (commit === undefined) throw new GitError(`There is no commit "${ref}". In CI, fetch it first: git fetch origin ${ref.replace(/^origin\//, '')}`);
   // In a shallow clone there may be no common ancestor to find
   const base = git(root, ['merge-base', commit, 'HEAD']) ?? commit;

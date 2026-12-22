@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { writeFileSync } from 'node:fs';
+import { statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -38,6 +38,9 @@ function readArgs(): { command: Command; ref: string; error: string; cwd: string
   if (command === 'explain' && !error) throw new Error('Which error? For example: faultline explain User.NotFound');
   const [target = '.', extra] = rest;
   if (extra) throw new Error(`Unexpected argument: ${extra}`);
+  const found = statSync(target, { throwIfNoEntry: false });
+  if (!found) throw new Error(`There is no command or folder "${target}".`);
+  if (!found.isDirectory()) throw new Error(`${target} is a file. Give the folder of a project instead.`);
   return { command, ref, error, cwd: path.resolve(target), json: values.json ?? false, html: values.html };
 }
 

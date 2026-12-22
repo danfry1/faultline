@@ -34,18 +34,19 @@ function stepsOf(error: ErrorEntry, functions: readonly FunctionEntry[]): Map<st
   const names = (places: ErrorEntry['handledAt']): Set<string | undefined> => new Set(places.map((place) => place.in));
   const [creators, handlers] = [names(error.createdAt), names(error.handledAt)];
   const failing = new Set(functions.filter((fn) => fn.errors.includes(error.tag)).map((fn) => fn.name));
+  const sources = new Set([...failing, ...error.undeclaredBy]);
   for (const fn of functions) {
-    const isSource = failing.has(fn.name) && !creators.has(fn.name) && !fn.calls.some((name) => failing.has(name));
+    const isSource = failing.has(fn.name) && !creators.has(fn.name) && !fn.calls.some((name) => sources.has(name));
     const roles = [
       ...(isSource ? ['gets it from a response, or from code that does not declare it'] : []),
       ...(creators.has(fn.name) ? ['creates it'] : []),
       ...(handlers.has(fn.name) ? ['handles it'] : []),
       ...(error.sentBy.includes(fn.name) ? ['sends it to clients'] : []),
-      ...(error.undeclaredBy.includes(fn.name) ? ['lets it through, and does not declare it'] : []),
+      ...(error.undeclaredBy.includes(fn.name) ? [creators.has(fn.name) ? 'does not declare it' : 'lets it through, and does not declare it'] : []),
       ...(error.endsIn.includes(fn.name) ? ['does not name it or pass it on'] : []),
     ];
     if (roles.length === 0 && !failing.has(fn.name)) continue;
-    const next = failing.has(fn.name) || error.undeclaredBy.includes(fn.name)
+    const next = sources.has(fn.name)
       ? functions.filter((caller) => caller !== fn && caller.calls.includes(fn.name)).map((caller) => caller.name)
       : [];
     steps.set(fn.name, { name: fn.name, at: { file: fn.file, line: fn.line }, roles, next });
