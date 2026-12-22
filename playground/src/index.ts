@@ -12,7 +12,6 @@ import {
   isOk,
   isErr,
   isErrorTag,
-  match,
   narrowError,
   serializeError,
   attempt,
@@ -96,7 +95,7 @@ console.log();
 
 // Exhaustive match
 console.log('── Exhaustive Match ──');
-const response = match(getUser('u_1'), {
+const response = getUser('u_1').match({
   ok: (user) => `Found ${user.name}`,
   'User.NotFound': (e) => `No user ${e.data.userId}`,
 });

@@ -25,6 +25,10 @@ const UserErrors = defineErrors('User', {
 const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 } });
 const CartErrors = defineErrors('Cart', { NotFound: { status: 404 }, Empty: { status: 400 } });
 const HttpErrors = defineErrors('Http', { NotFound: { status: 404 } });
+const SignupErrors = defineErrors('Signup', {
+  EmailTaken: { status: 409, message: (data: { email: string; existingUserId: string }) => data.email, expose: ['email'] },
+  WeakPassword: { status: 422, message: (data: { rules: string[] }) => data.rules.join(), expose: ['rules'] },
+});
 type UserError = Infer<typeof UserErrors>;
 declare const db: {
   get(id: string): User | undefined;
@@ -45,6 +49,10 @@ declare function isUniqueViolation(thrown: unknown): boolean;
 declare function respondWith(error: AppError): void;
 declare function logUnmappedError(error: AppError): void;
 declare const logger: { error(entry: unknown): void };
+declare const form: FormData;
+declare function showWelcome(user: User): void;
+declare function showBanner(message: string): void;
+declare function showFieldError(field: string, message: string): void;
 declare const input: { name: string; email: string; age: string };
 declare const id: string, userId: string, cartId: string, newEmail: string, email: string, raw: string;
 declare const error: Infer<typeof UserErrors.NotFound>;

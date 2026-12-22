@@ -28,7 +28,7 @@ export function safeGet(target: object, key: string): unknown {
 }
 
 /** Assigns an own property. Plain assignment of `__proto__` would replace the prototype instead. */
-function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
+export function setOwn(target: Record<string, unknown>, key: string, value: unknown): void {
   if (key === '__proto__') {
     Object.defineProperty(target, key, {
       value,

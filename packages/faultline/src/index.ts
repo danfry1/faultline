@@ -31,6 +31,7 @@ export type {
   ErrorOutputKey,
   FactoryArgs,
   Infer,
+  InferReceived,
 } from './define-error';
 
 export { SystemErrors, combinedError } from './system-errors';
@@ -49,9 +50,7 @@ export {
   all,
   err,
   isErr,
-  isErrTag,
   isOk,
-  match,
   ok,
 } from './result';
 export type {
@@ -76,8 +75,8 @@ export type {
 export { narrowError, isErrorTag, typedAsync } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
 
-export { toProblemDetails } from './problem-details';
-export type { ProblemDetails, ProblemDetailsOptions } from './problem-details';
+export { fromProblemDetails, toProblemDetails } from './problem-details';
+export type { ProblemDetails, ProblemDetailsOptions, ProblemItem } from './problem-details';
 
 export { defineBoundary } from './boundary';
 export type { Boundary, BoundaryDefinition, BoundaryViolationError } from './boundary';

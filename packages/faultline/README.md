@@ -38,7 +38,7 @@ Faultline fixes this incrementally. You don't need to rewrite your app. You don'
 
 **vs. typed `Error` subclasses.** Custom Error classes work. Faultline derives consistent tags, codes, status values, and serialization from a single declaration, ships an ESLint plugin that catches drift, and gives you a smooth path to Result types if you want them later.
 
-**vs. the `?=` proposal.** You may have seen the TC39 [Safe Assignment Operator (`?=`) proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator) or libraries that return `[error, value]` tuples. Faultline uses discriminated unions instead because: (1) TypeScript narrows discriminated unions more reliably than tuple truthiness — after `if (isErr(result))`, the compiler *guarantees* the error type; (2) the `?=` proposal doesn't type the error — it's still `unknown`; (3) a single `result` value composes with `match()`, returns cleanly from functions, and chains methods. If you prefer tuple syntax, a one-line helper gets you there and your errors stay fully typed (see "Why not `[err, value]` tuples?" below).
+**vs. the `?=` proposal.** You may have seen the TC39 [Safe Assignment Operator (`?=`) proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator) or libraries that return `[error, value]` tuples. Faultline uses discriminated unions instead because: (1) TypeScript narrows discriminated unions more reliably than tuple truthiness — after `if (isErr(result))`, the compiler *guarantees* the error type; (2) the `?=` proposal doesn't type the error — it's still `unknown`; (3) a single `result` value composes with `.match()`, returns cleanly from functions, and chains methods. If you prefer tuple syntax, a one-line helper gets you there and your errors stay fully typed (see "Why not `[err, value]` tuples?" below).
 
 ## Install
 
@@ -221,9 +221,7 @@ This is just normal imperative code. No new paradigm — just typed errors inste
 **Exhaustive match — remove a handler, get a compile error:**
 
 ```ts
-import { match } from 'faultline';
-
-match(result, {
+result.match({
   ok: (user) => `Updated ${user.name}`,
   'User.NotFound': (e) => `No user ${e.data.userId}`,
   'User.InvalidEmail': (e) => `Bad email: ${e.data.reason}`,
@@ -417,10 +415,58 @@ async function handler(request: Request): Promise<Response> {
 
 - **4xx errors** send their `message` and `code`, so write 4xx messages with the client in mind.
 - **5xx errors, errors without a status, and unknown throws** send only a status and title.
-- `data`, `context`, `cause` and stacks are never sent. Opt in to more with `extensions: (error) => ({ … })`.
+- **`data`** is sent only for the fields a definition lists in `expose` (see below).
+- Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
 - A combined error from `all()` lists each failure under `errors` when all of them are 4xx.
 
 > **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes.
+
+### Typed Errors in the Client
+
+An error can keep its type across the network. List the `data` fields a client may see in `expose`, and share the definitions between server and client:
+
+```ts
+const SignupErrors = defineErrors('Signup', {
+  EmailTaken: {
+    status: 409,
+    message: (data: { email: string; existingUserId: string }) => `${data.email} is already registered`,
+    expose: ['email'], // existingUserId stays on the server
+  },
+  WeakPassword: {
+    status: 422,
+    message: (data: { rules: string[] }) => 'Choose a stronger password',
+    expose: ['rules'],
+  },
+});
+```
+
+`toProblemDetails` sends those fields. On the client, `fromProblemDetails` turns the response back into the same typed error:
+
+```ts
+import { err, fromProblemDetails, ok } from 'faultline';
+
+async function signUp(form: FormData) {
+  const response = await fetch('/api/signup', { method: 'POST', body: form });
+  if (response.ok) return ok((await response.json()) as User);
+
+  const body = await response.json().catch(() => undefined);
+  return err(fromProblemDetails(body, [SignupErrors]));
+}
+
+(await signUp(form)).match({
+  ok: (user) => showWelcome(user),
+  'Signup.EmailTaken': (e) => showFieldError('email', `${e.data.email} is taken`),
+  'Signup.WeakPassword': (e) => showFieldError('password', e.data.rules.join(', ')),
+  _: (e) => showBanner(e.message),
+});
+```
+
+- **The compiler checks `expose`.** It rejects unknown fields, values JSON would change (such as a `Date`), and errors without a 4xx status.
+- **The client type has only the exposed fields.** Reading `e.data.existingUserId` does not compile. Use `InferReceived<typeof SignupErrors>` to name the type.
+- **Anything unrecognized is `System.Unexpected`**: a 5xx, a proxy's HTML page, or an error newer than the client. The body is its `cause`.
+- **Combined errors** from `all()` arrive with every member typed, which suits form validation.
+
+Narrow received errors by `_tag`, as `match` does. `isErrorTag` and `narrowError` describe the full server-side `data`.
 
 ### Serialization
 
@@ -547,6 +593,7 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `defineError(def)` | Create a single error factory |
 | `defineErrors(namespace, defs)` | Create a group of error factories under a namespace |
 | `Infer<T>` | Extract the error type from a factory or group |
+| `InferReceived<T>` | The same error as a client receives it: only the `expose` fields |
 | `ErrorOutput` | Symbol key for error type extraction |
 
 ### Result
@@ -556,8 +603,6 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `ok(value)` | Create a success result |
 | `err(error)` | Create a failure result |
 | `isOk(result)` / `isErr(result)` | Type guard narrowing |
-| `isErrTag(result, tag)` | Narrow to a specific error tag |
-| `match(result, handlers)` | Exhaustive or partial pattern match |
 
 ### Result Methods
 
@@ -603,6 +648,7 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | Export | Description |
 |---|---|
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
+| `fromProblemDetails(body, sources)` | Restore a typed error from that body |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |
 | `serializeResult(result)` | Serialize a `Result` |

@@ -7,9 +7,7 @@ import {
   defineErrors,
   err,
   isErr,
-  isErrTag,
   isOk,
-  match,
   ok,
 } from '../src/index';
 
@@ -120,32 +118,24 @@ type TestError = Infer<typeof E.NotFound> | Infer<typeof E.Denied>;
 describe('match', () => {
   test('exhaustive match dispatches to the ok branch', () => {
     const value: Result<number, TestError> = ok(3);
-    const out = match(value, { ok: (v) => `v${v}`, 'Test.NotFound': () => 'nf', 'Test.Denied': () => 'd' });
+    const out = value.match({ ok: (v) => `v${v}`, 'Test.NotFound': () => 'nf', 'Test.Denied': () => 'd' });
     expect(out).toBe('v3');
   });
 
   test('exhaustive match dispatches to the tag branch', () => {
     const value: Result<number, TestError> = err(notFound());
-    const out = match(value, { ok: () => 'ok', 'Test.NotFound': (e) => e.data.id, 'Test.Denied': () => 'd' });
+    const out = value.match({ ok: () => 'ok', 'Test.NotFound': (e) => e.data.id, 'Test.Denied': () => 'd' });
     expect(out).toBe('1');
   });
 
   test('partial match falls through to the wildcard handler', () => {
-    const out = match(err(E.Denied()), { ok: () => 'ok', _: (e) => `wild:${e._tag}` });
+    const out = err(E.Denied()).match({ ok: () => 'ok', _: (e) => `wild:${e._tag}` });
     expect(out).toBe('wild:Test.Denied');
   });
 
   test('match without a handler or wildcard throws MatchExhaustion', () => {
     // Force a missing handler at runtime to exercise the exhaustion guard.
-    expect(() => match(err(notFound()), { ok: () => 'ok' } as never)).toThrow();
-  });
-});
-
-describe('isErrTag', () => {
-  test('true only for an Err with the given tag', () => {
-    expect(isErrTag(err(notFound()), 'Test.NotFound')).toBe(true);
-    expect(isErrTag(err(notFound()), 'Test.Denied' as never)).toBe(false);
-    expect(isErrTag(ok(1), 'Test.NotFound' as never)).toBe(false);
+    expect(() => err(notFound()).match({ ok: () => 'ok' } as never)).toThrow();
   });
 });
 

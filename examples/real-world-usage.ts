@@ -12,7 +12,6 @@ import {
   attemptAsync,
   fromUnknown,
   defineBoundary,
-  match,
   all,
   gen,
   isErrorTag,
@@ -203,7 +202,7 @@ function handleUpdateResult(userId: string, email: string): string {
   const result = updateUserEmail(userId, email);
 
   // Try removing any handler below — TypeScript will error immediately.
-  return match(result, {
+  return result.match({
     ok: (user) => `Updated ${user.name}'s email to ${user.email}`,
     'User.NotFound': (e) => `User ${e.data.userId} does not exist`,
     'User.Unauthorized': () => `You don't have permission to update this user`,
@@ -398,7 +397,7 @@ function handlePurchase(req: PurchaseRequest) {
 
   // 4. Transform domain errors → HTTP errors at the boundary
   // result type: Result<User, User.NotFound | User.Unauthorized | Payment.InsufficientFunds>
-  return match(result, {
+  return result.match({
     ok: (user) => ({
       status: 200,
       body: { message: `Charged $${req.amount} to ${user.name}` },

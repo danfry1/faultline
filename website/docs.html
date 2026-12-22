@@ -480,9 +480,7 @@ const result = getUser(userId)
       <div class="code-block">
         <button class="code-copy">Copy</button>
         <code>
-import { match } from 'faultline';
-
-match(result, {
+result.match({
   ok: (user) => `Updated ${user.name}`,
   'User.NotFound': (e) => `No user ${e.data.userId}`,
   'User.InvalidEmail': (e) => `Bad email: ${e.data.reason}`,
@@ -836,14 +834,14 @@ test('returns NotFound for missing user', () => {
   const result = getUser('nonexistent');
   expect(isErr(result)).toBe(true);
   if (isErr(result)) {
-    expect(isErrTag(result, 'User.NotFound')).toBe(true);
+    expect(result.error._tag).toBe('User.NotFound');
     expect(result.error.data.userId).toBe('nonexistent');
   }
 });
         </code>
       </div>
 
-      <p>Because errors carry typed data, your test assertions can check specific fields without casting. <code>isErrTag</code> narrows the error type so <code>result.error.data</code> is fully typed inside the <code>if</code> block.</p>
+      <p>Because errors carry typed data, your test assertions can check specific fields without casting. <code>isErr</code> narrows the result so <code>result.error.data</code> is fully typed inside the <code>if</code> block.</p>
 
       <!-- ────────────────────────────────────────────────────
            WHY NOT...
@@ -865,7 +863,7 @@ const [err, user] = safeTry(() => getUser(id));
       <ol>
         <li><strong>TypeScript narrows discriminated unions more reliably than tuple truthiness.</strong> After <code>if (isErr(result))</code>, the compiler <em>guarantees</em> <code>result.error</code> is typed. With <code>if (err)</code>, you're relying on truthiness narrowing — which works but is a weaker contract and easier to get backwards.</li>
         <li><strong>The <code>?=</code> proposal doesn't type the error.</strong> It's sugar for try/catch — <code>err</code> is still <code>unknown</code>. Faultline's value is that errors carry typed data, tags, and codes. Even if <code>?=</code> lands, you'd still want faultline underneath.</li>
-        <li><strong>A single <code>result</code> value composes better.</strong> You can pass it to <code>match()</code>, return it from functions, or chain methods on it. Two separate variables can't do that.</li>
+        <li><strong>A single <code>result</code> value composes better.</strong> You can return it from functions, <code>.match()</code> on it, or chain methods. Two separate variables can't do that.</li>
       </ol>
 
       <p>If you prefer the tuple syntax, a one-line helper gets you there — and your errors stay fully typed:</p>
@@ -1066,14 +1064,6 @@ function getUser(id: string): Promise<User> {
               <td>Type guard narrowing</td>
             </tr>
             <tr>
-              <td><code>isErrTag(result, tag)</code></td>
-              <td>Narrow to a specific error tag</td>
-            </tr>
-            <tr>
-              <td><code>match(result, handlers)</code></td>
-              <td>Exhaustive or partial pattern match</td>
-            </tr>
-            <tr>
               <td><code>all(results)</code></td>
               <td>Collect all results; combine errors on failure</td>
             </tr>
@@ -1218,6 +1208,10 @@ function getUser(id: string): Promise<User> {
             <tr>
               <td><code>toProblemDetails(thrown, options?)</code></td>
               <td>A client-safe RFC 9457 body: no cause, data or stack</td>
+            </tr>
+            <tr>
+              <td><code>fromProblemDetails(body, sources)</code></td>
+              <td>Restores a typed error on the client, with the <code>data</code> fields listed in <code>expose</code></td>
             </tr>
             <tr>
               <td><code>serializeError(error)</code></td>

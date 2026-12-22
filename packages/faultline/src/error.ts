@@ -98,9 +98,12 @@ export interface AppErrorInit<
   readonly cause?: unknown;
   readonly name?: string;
   readonly stack?: string;
+  /** The `data` fields a client may see. */
+  readonly expose?: readonly string[];
 }
 
 export const APP_ERROR_SYMBOL = Symbol.for('faultline.app-error');
+const EXPOSE_SYMBOL = Symbol.for('faultline.expose');
 export const ERROR_FACTORY_META = Symbol.for('faultline.error-factory-meta');
 export const ERROR_GROUP_META = Symbol.for('faultline.error-group-meta');
 export const BOUNDARY_META = Symbol.for('faultline.boundary-meta');
@@ -109,6 +112,7 @@ export interface ErrorFactoryRuntimeMeta {
   readonly tag: string;
   readonly code: string;
   readonly status?: number;
+  readonly expose?: readonly string[];
 }
 
 export interface ErrorGroupRuntimeMeta {
@@ -284,6 +288,10 @@ class DefinedAppError<
     this.data = init.data;
     this.status = init.status;
     this.context = normalizeContext(init.context);
+    if (init.expose) {
+      // Hidden, so it does not appear when an error is logged or compared
+      Object.defineProperty(this, EXPOSE_SYMBOL, { value: init.expose });
+    }
   }
 
   withCause(cause: unknown): AppError<Tag, Code, Data> {
@@ -297,6 +305,7 @@ class DefinedAppError<
       cause,
       name: this.name,
       stack: this.stack,
+      expose: exposedKeys(this),
     });
   }
 
@@ -311,6 +320,7 @@ class DefinedAppError<
       cause: this.cause,
       name: this.name,
       stack: this.stack,
+      expose: exposedKeys(this),
     });
   }
 
@@ -396,6 +406,11 @@ export function createAppError<
   }
 
   return error;
+}
+
+/** @internal The `data` fields of this error that a client may see. */
+export function exposedKeys(error: AppError): readonly string[] | undefined {
+  return (error as { readonly [EXPOSE_SYMBOL]?: readonly string[] })[EXPOSE_SYMBOL];
 }
 
 /** Returns `true` if the value is an AppError instance. */

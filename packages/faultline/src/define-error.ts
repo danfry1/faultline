@@ -13,6 +13,9 @@ import type {
 export const ErrorOutput: unique symbol = Symbol.for('faultline.error-output');
 export type ErrorOutputKey = typeof ErrorOutput;
 
+/** Type-only key: nothing is stored under it. */
+export declare const ReceivedOutput: unique symbol;
+
 type LowerAlpha =
   | 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm'
   | 'n' | 'o' | 'p' | 'q' | 'r' | 's' | 't' | 'u' | 'v' | 'w' | 'x' | 'y' | 'z';
@@ -60,6 +63,34 @@ function autoMessageFromTag(tag: string): string {
   return words.charAt(0).toUpperCase() + words.slice(1);
 }
 
+/** Values that JSON would change or drop, so a client would not receive what the type says. */
+type NotJson<T, Depth extends unknown[] = []> = Depth['length'] extends 6
+  ? never
+  : unknown extends T
+    ? never
+    : T extends string | number | boolean | null | undefined
+      ? never
+      : T extends
+            | bigint
+            | symbol
+            | Date
+            | RegExp
+            | Error
+            | ArrayBufferView
+            | ReadonlyMap<unknown, unknown>
+            | ReadonlySet<unknown>
+            // oxlint-ignore-next-line typescript/no-explicit-any -- matches every function
+            | ((...args: any) => unknown)
+        ? T
+        : T extends readonly (infer Item)[]
+          ? NotJson<Item, [...Depth, 0]>
+          : { [K in keyof T]-?: NotJson<T[K], [...Depth, 0]> }[keyof T];
+
+/** The data fields that can be sent to a client unchanged. */
+type ExposableKeys<Data> = {
+  [K in keyof Data & string]-?: [NotJson<Data[K]>] extends [never] ? K : never;
+}[keyof Data & string];
+
 export interface ErrorDefinitionZeroArg<Code extends string = string> {
   readonly code?: Code;
   readonly status?: number;
@@ -69,16 +100,19 @@ export interface ErrorDefinitionZeroArg<Code extends string = string> {
 export interface ErrorDefinitionWithData<
   Data,
   Code extends string = string,
+  Exposed extends string = never,
 > {
   readonly code?: Code;
   readonly status?: number;
   readonly message: (data: Data) => string;
+  /** The `data` fields that `toProblemDetails` may send to a client. None by default. */
+  readonly expose?: readonly Exposed[];
 }
 
-// oxlint-ignore -- typescript/no-explicit-any: union member must accept all possible Data type combinations
 export type ErrorDefinition =
   | ErrorDefinitionZeroArg
-  | ErrorDefinitionWithData<any>;
+  // oxlint-ignore-next-line typescript/no-explicit-any -- union member must accept all possible Data types
+  | ErrorDefinitionWithData<any, string, string>;
 
 /**
  * What a factory accepts, from the parameter of its `message` function:
@@ -96,13 +130,20 @@ export interface ErrorFactory<
   Tag extends string,
   Code extends string,
   Data,
+  Sent = undefined,
 > {
   (...args: FactoryArgs<Data>): AppError<Tag, Code, Data>;
   readonly [ErrorOutput]: AppError<Tag, Code, Data>;
+  readonly [ReceivedOutput]: AppError<Tag, Code, Sent>;
 }
 
 // oxlint-ignore-next-line typescript/no-explicit-any -- widest ErrorFactory type for overload implementation return
-type AnyErrorFactory = ErrorFactory<string, string, any>;
+type AnyErrorFactory = ErrorFactory<string, string, any, any>;
+
+/** The part of `Data` a client receives. */
+type SentData<Data, Exposed extends string> = [Exposed] extends [never]
+  ? undefined
+  : Pick<NonNullable<Data>, Exposed & keyof NonNullable<Data>>;
 
 type ExtractCode<D, Ns extends string = string, Key extends string = string> =
   D extends { readonly code: infer C extends string } ? C : AutoCode<Ns, Key>;
@@ -110,13 +151,20 @@ type ExtractCode<D, Ns extends string = string, Key extends string = string> =
 type FactoryFromDefinition<
   Tag extends string,
   Def,
-> = Def extends ErrorDefinitionWithData<infer D, infer Code>
-  ? ErrorFactory<Tag, Code, D>
+> = Def extends ErrorDefinitionWithData<infer D, infer Code, infer Exposed>
+  ? ErrorFactory<Tag, Code, D, SentData<D, Exposed>>
   : Def extends ErrorDefinitionZeroArg<infer Code>
     ? ErrorFactory<Tag, Code, undefined>
     : never;
 
 export type Infer<T extends { readonly [ErrorOutput]: unknown }> = T[ErrorOutputKey];
+
+/**
+ * The error a client gets from `fromProblemDetails`: the same tag and code as
+ * `Infer`, but only the `data` fields listed in `expose`.
+ */
+export type InferReceived<T extends { readonly [ReceivedOutput]: unknown }> =
+  T[typeof ReceivedOutput];
 
 /**
  * Constraint for error definitions in `defineErrors`. Uses `never` for callback parameter
@@ -130,7 +178,37 @@ type ErrorDefConstraint = {
   readonly code?: string;
   readonly status?: number;
   readonly message?: string | ((data: never) => string);
+  readonly expose?: readonly string[];
 };
+
+/** Whether a status is a 4xx. A status only known as `number` is given the benefit of the doubt. */
+type IsClientStatus<Status> = number extends Status
+  ? true
+  : `${Status & number}` extends `4${string}`
+    ? true
+    : false;
+
+/**
+ * Checks `expose`: known fields, that survive JSON, on an error with a 4xx status.
+ * Other errors never send their data.
+ */
+type CheckExpose<Def> = Def extends { readonly expose: readonly string[] }
+  ? Def extends { readonly message: (data: infer Data) => string; readonly status: infer Status }
+    ? IsClientStatus<Status> extends true
+      ? { readonly expose: readonly ExposableKeys<NonNullable<Data>>[] }
+      : { readonly expose: 'expose needs a 4xx status' }
+    : { readonly expose: 'expose needs a 4xx status and a message that takes data' }
+  : unknown;
+
+type ExposedOf<Def> = Def extends { readonly expose: readonly (infer Key extends string)[] }
+  ? Key
+  : never;
+
+/** The normalized definition for what was passed to `defineError(s)`. */
+type NormalizeDefinition<Def, Code extends string> =
+  Def extends { readonly message: (data: infer Data) => string }
+    ? ErrorDefinitionWithData<Data, Code, ExposedOf<Def>>
+    : ErrorDefinitionZeroArg<Code>;
 
 export type ErrorGroup<
   Namespace extends string,
@@ -143,6 +221,11 @@ export type ErrorGroup<
 } & {
   readonly [ErrorOutput]: {
     readonly [K in keyof Defs]: Infer<
+      FactoryFromDefinition<`${Namespace}.${K & string}`, Defs[K]>
+    >;
+  }[keyof Defs];
+  readonly [ReceivedOutput]: {
+    readonly [K in keyof Defs]: InferReceived<
       FactoryFromDefinition<`${Namespace}.${K & string}`, Defs[K]>
     >;
   }[keyof Defs];
@@ -205,54 +288,29 @@ function renderMessage<Data>(
  * // NotFound({ id: '42' }).code === 'API_NOT_FOUND'
  * ```
  */
-// With explicit code (zero-arg)
-export function defineError<Tag extends string, Code extends string>(
-  definition: {
-    readonly tag: Tag;
-    readonly code: Code;
-    readonly status?: number;
-    readonly message?: string;
-  },
-): ErrorFactory<Tag, Code, undefined>;
-// Without code (zero-arg) — auto-generated from tag
-export function defineError<Tag extends string>(
-  definition: {
-    readonly tag: Tag;
-    readonly status?: number;
-    readonly message?: string;
-  },
-): ErrorFactory<Tag, TagToCode<Tag>, undefined>;
-// With explicit code (with data)
-export function defineError<
-  Tag extends string,
-  Code extends string,
-  Data,
->(
-  definition: {
-    readonly tag: Tag;
-    readonly code: Code;
-    readonly status?: number;
-    readonly message: (data: Data) => string;
-  },
-): ErrorFactory<Tag, Code, Data>;
-// Without code (with data) — auto-generated from tag
-export function defineError<
-  Tag extends string,
-  Data,
->(
-  definition: {
-    readonly tag: Tag;
-    readonly status?: number;
-    readonly message: (data: Data) => string;
-  },
-): ErrorFactory<Tag, TagToCode<Tag>, Data>;
-// oxlint-ignore -- typescript/no-explicit-any: overload implementation must accept all data type combinations
-export function defineError(definition: {
+export function defineError<const Def extends ErrorDefConstraint & { readonly tag: string }>(
+  definition: Def & CheckExpose<Def>,
+): FactoryFromDefinition<
+  Def['tag'],
+  NormalizeDefinition<
+    Def,
+    Def extends { readonly code: infer C extends string } ? C : TagToCode<Def['tag']>
+  >
+> {
+  // The factory is built dynamically; its shape matches the computed type
+  return createFactory(definition as RuntimeDefinition) as never;
+}
+
+interface RuntimeDefinition {
   readonly tag: string;
   readonly code?: string;
   readonly status?: number;
+  // oxlint-ignore-next-line typescript/no-explicit-any -- must accept all data types
   readonly message?: string | ((data: any) => string);
-}): AnyErrorFactory {
+  readonly expose?: readonly string[];
+}
+
+function createFactory(definition: RuntimeDefinition): AnyErrorFactory {
   const code = definition.code ?? autoCodeFromTag(definition.tag);
   const hasMessageFn = typeof definition.message === 'function';
 
@@ -268,6 +326,7 @@ export function defineError(definition: {
       status: definition.status,
       message: renderMessage(definition.message, definition.tag, data),
       name: definition.tag,
+      expose: definition.expose,
     });
     captureStack(error, factory);
     return error;
@@ -277,6 +336,7 @@ export function defineError(definition: {
     tag: definition.tag,
     code,
     ...(definition.status !== undefined ? { status: definition.status } : {}),
+    ...(definition.expose !== undefined ? { expose: definition.expose } : {}),
   });
 
   // Overload implementation: factory closure matches AnyErrorFactory shape, cast satisfies return type
@@ -293,12 +353,16 @@ export function defineError(definition: {
  * Code is auto-generated as `NAMESPACE_KEY_SCREAMING_SNAKE_CASE` when omitted.
  * Provide an explicit `code` to override.
  *
+ * `expose` lists the data fields a client may see. `toProblemDetails` sends
+ * them, and `fromProblemDetails` restores them as a typed error.
+ *
  * @example
  * ```ts
  * const UserErrors = defineErrors('User', {
  *   NotFound: {
  *     status: 404,
  *     message: (data: { userId: string }) => `User ${data.userId} not found`,
+ *     expose: ['userId'],
  *   },
  *   Unauthorized: { status: 401 },
  * });
@@ -314,30 +378,17 @@ export function defineErrors<
 >
 (
   namespace: Namespace,
-  definitions: Defs,
-): ErrorGroup<Namespace, { [K in keyof Defs]:
-  Defs[K] extends { readonly message: (data: infer D) => string }
-    ? ErrorDefinitionWithData<D, ExtractCode<Defs[K], Namespace, K & string>>
-    : ErrorDefinitionZeroArg<ExtractCode<Defs[K], Namespace, K & string>>
+  definitions: Defs & { readonly [K in keyof Defs]: CheckExpose<Defs[K]> },
+): ErrorGroup<Namespace, {
+  [K in keyof Defs]: NormalizeDefinition<Defs[K], ExtractCode<Defs[K], Namespace, K & string>>;
 }> {
   const group: Record<string, unknown> = {};
   const tags: string[] = [];
 
-  for (const [key, definition] of Object.entries(definitions)) {
+  for (const [key, definition] of Object.entries(definitions as Defs)) {
     const tag = `${namespace}.${key}`;
     tags.push(tag);
-
-    const code = definition.code ?? autoCodeFromTag(tag);
-
-    // Overload dispatch: definition from Record<string, ...> must be narrowed for defineError overloads;
-    // cast through unknown because spread includes optional code which conflicts with overload resolution
-    const factory = defineError({
-      ...(definition as ErrorDefinition),
-      tag,
-      code,
-    } as unknown as Parameters<typeof defineError>[0]);
-
-    group[key] = factory;
+    group[key] = createFactory({ ...definition, tag } as RuntimeDefinition);
   }
 
   attachGroupMeta(group, {

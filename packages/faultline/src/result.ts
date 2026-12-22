@@ -331,14 +331,6 @@ export function isErr<R extends AnyResult>(
   return result._type === 'err';
 }
 
-/** Returns `true` if the result is Err with the specified tag. */
-export function isErrTag<R extends AnyResult, const Tag extends TagsOf<ResultError<R>>>(
-  result: R,
-  tag: Tag,
-): result is R & ResultErr<ResultValue<R>, Extract<ResultError<R>, { _tag: Tag }>> {
-  return result._type === 'err' && result.error._tag === tag;
-}
-
 type SuccessTuple<Results extends readonly AnyResult[]> = {
   readonly [K in keyof Results]: ResultValue<Results[K]>;
 };
@@ -376,29 +368,4 @@ export function all(results: readonly AnyResult[]): any {
   });
 
   return errors.length > 0 ? err(combinedError(errors)) : ok(values);
-}
-
-/** Pattern-matches a Result against tag-specific handlers. */
-export function match<S extends AnyResult, R>(
-  result: S,
-  handlers: ExhaustiveMatchHandlers<ResultValue<S>, ResultError<S>, R>,
-): R;
-export function match<S extends AnyResult, R>(
-  result: S,
-  handlers: PartialMatchHandlers<ResultValue<S>, ResultError<S>, R>,
-): R;
-export function match<S extends AnyResult, A, B>(
-  result: S,
-  handlers: WildcardHandlers<ResultValue<S>, ResultError<S>, A, B>,
-): A | B;
-export function match<
-  S extends AnyResult,
-  const H extends MatchHandlers<ResultValue<S>, ResultError<S>, unknown>,
->(
-  result: S,
-  handlers: H & NoUnknownHandlers<H, ResultError<S>>,
-): HandlerReturn<H>;
-// oxlint-ignore-next-line typescript/no-explicit-any -- overload implementation must satisfy every signature
-export function match(result: AnyResult, handlers: any): unknown {
-  return result.match(handlers);
 }

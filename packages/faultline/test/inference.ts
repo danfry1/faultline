@@ -4,9 +4,9 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineErrors, err, isErr, isErrTag, isOk, match, ok, fromUnknown,
+  all, defineError, defineErrors, fromProblemDetails, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
-  type AppError, type Infer, type Result, type UnexpectedError,
+  type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
 
 type Equal<A, B> =
@@ -45,7 +45,7 @@ export const viaMethod = load(1).match({
   'T.A': () => 2,
   'T.B': (e) => e.data.id.length,
 });
-export const viaFunction = match(load(1), { ok: (v) => v + 1, _: (e) => e._tag.length });
+export const viaFunction = load(1).match({ ok: (v) => v + 1, _: (e) => e._tag.length });
 export type _match = [
   Expect<Equal<typeof viaMethod, number>>,
   Expect<Equal<typeof viaFunction, number>>,
@@ -69,7 +69,7 @@ export type _mixed = Expect<Equal<typeof mixed, string | null | { v: number }>>;
 // Handlers are typed by where the result is used
 type Response = { kind: 'a'; n: number } | { kind: 'b' };
 export const respond = (): Response =>
-  match(load(1), { ok: (v) => ({ kind: 'a', n: v }), _: () => ({ kind: 'b' }) });
+  load(1).match({ ok: (v) => ({ kind: 'a', n: v }), _: () => ({ kind: 'b' }) });
 
 // === Assignability and narrowing ===
 export const annotated: Result<number, A | B> = load(1);
@@ -83,7 +83,7 @@ export function propagate(): Result<string, A | B> {
 }
 
 export function byTag(result: Result<number, A | B>): string | undefined {
-  return isErrTag(result, 'T.B') ? result.error.data.id : undefined;
+  return isErr(result) && result.error._tag === 'T.B' ? result.error.data.id : undefined;
 }
 
 export function generic<T, E extends AppError>(result: Result<T, E>, fallback: T): T {
@@ -207,12 +207,12 @@ export const incompleteGen = (): Promise<Result<string, A>> => asyncGen;
 
 // === Open error types need a wildcard ===
 // @ts-expect-error any tag is possible
-match(deserializeResult('x'), { ok: () => 'done' });
-match(deserializeResult('x'), { ok: () => 'done', _: () => 'failed' });
+deserializeResult('x').match({ ok: () => 'done' });
+deserializeResult('x').match({ ok: () => 'done', _: () => 'failed' });
 
 // === Generic code can use the wildcard form ===
 export function toStatus<T, E extends AppError>(result: Result<T, E>): number {
-  return match(result, { ok: () => 200, _: (error) => error.status ?? 500 });
+  return result.match({ ok: () => 200, _: (error) => error.status ?? 500 });
 }
 export function describeResult<T, E extends AppError>(result: Result<T, E>) {
   return result.match({ ok: (value) => ({ value }), _: (error) => error.message });
@@ -248,3 +248,56 @@ defineBoundary({
   // @ts-expect-error T.Typo is not a source tag
   map: { 'T.A': () => Args.Static(), 'T.Typo': () => Args.Static() },
 });
+
+// === expose and fromProblemDetails ===
+interface Address { readonly city: string; readonly tags?: readonly string[] }
+interface Tree { readonly children: readonly Tree[] }
+const Wire = defineErrors('Wire', {
+  Invalid: {
+    status: 422,
+    message: (d: { field: string; address: Address; attempted: string; at: Date }) => d.field,
+    expose: ['field', 'address'],
+  },
+  Hidden: { status: 404, message: (d: { secret: string }) => d.secret },
+  Plain: { status: 401 },
+});
+const received = fromProblemDetails({}, [Wire]);
+export type _wire = [
+  Expect<Equal<
+    Extract<typeof received, { _tag: 'Wire.Invalid' }>['data'],
+    Pick<{ field: string; address: Address; attempted: string; at: Date }, 'field' | 'address'>
+  >>,
+  // Not exposed, so the client type does not claim it
+  Expect<Equal<Extract<typeof received, { _tag: 'Wire.Hidden' }>['data'], undefined>>,
+  Expect<Equal<
+    (typeof received)['_tag'],
+    'Wire.Invalid' | 'Wire.Hidden' | 'Wire.Plain' | 'System.Combined' | 'System.Unexpected'
+  >>,
+  // The server-side type is unaffected
+  Expect<Equal<Parameters<typeof Wire.Invalid>[0]['at'], Date>>,
+  Expect<Equal<ReturnType<typeof Wire.Invalid>['code'], 'WIRE_INVALID'>>,
+];
+const one = fromProblemDetails({}, Wire.Invalid);
+export type _one = Expect<Equal<Exclude<(typeof one)['_tag'], `System.${string}`>, 'Wire.Invalid'>>;
+defineErrors('Ok', {
+  Recursive: { status: 400, message: (d: { tree: Tree }) => String(d), expose: ['tree'] },
+  AnyStatus: { status: 400 as number, message: (d: { id: string }) => d.id, expose: ['id'] },
+});
+defineErrors('Bad', {
+  // @ts-expect-error not a field of data
+  Typo: { status: 400, message: (d: { id: string }) => d.id, expose: ['idd'] },
+  // @ts-expect-error a Date arrives as a string
+  Date: { status: 400, message: (d: { at: Date }) => String(d.at), expose: ['at'] },
+  // @ts-expect-error nested values count too
+  Nested: { status: 400, message: (d: { a: { n: bigint }[] }) => String(d), expose: ['a'] },
+  // @ts-expect-error server errors never send data
+  Server: { status: 503, message: (d: { host: string }) => d.host, expose: ['host'] },
+  // @ts-expect-error no status means 500
+  NoStatus: { message: (d: { host: string }) => d.host, expose: ['host'] },
+  // @ts-expect-error there is no data
+  NoData: { status: 400, expose: ['x'] },
+});
+// @ts-expect-error same rules for a single error
+defineError({ tag: 'Bad.One', status: 400, message: (d: { id: string }) => d.id, expose: ['x'] });
+export const single = defineError({ tag: 'Ok.One', code: 'ONE', status: 400, message: (d: { id: string }) => d.id, expose: ['id'] });
+export type _single = Expect<Equal<InferReceived<typeof single>, AppError<'Ok.One', 'ONE', Pick<{ id: string }, 'id'>>>>;
