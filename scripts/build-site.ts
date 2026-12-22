@@ -15,7 +15,7 @@ const REPO = 'https://github.com/danfry1/faultline';
 const NAV: Record<string, string[]> = {
   Start: ['getting-started', 'migrating-from-try-catch', 'migrating-from-neverthrow'],
   'Handle errors': ['throw-and-catch', 'results', 'linting', 'testing'],
-  'Across layers': ['server-and-client', 'transactions', 'boundaries', 'logging'],
+  'Across layers': ['server-and-client', 'transactions', 'boundaries', 'logging', 'tools-workers-and-libraries'],
   Reference: ['api', 'comparison'],
 };
 

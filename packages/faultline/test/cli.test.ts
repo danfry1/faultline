@@ -1,8 +1,11 @@
-import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
+import { afterAll, beforeAll, describe, expect, test, setDefaultTimeout } from 'bun:test';
 import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Overview } from '../src/cli/analyze';
+
+// The first run of the compiler on a busy machine can take longer than the 5 seconds a test gets
+setDefaultTimeout(30_000);
 
 const root = resolve(import.meta.dir, '../../..');
 const fixture = (name: string): string => join(root, 'test/fixtures', name);
@@ -201,6 +204,18 @@ describe('faultline', () => {
       'proxy.ts unanswered-error User.Missing is thrown by proxy',
     ]);
     expect(faultline('check', fixture('next-app')).exitCode).toBe(1);
+  });
+
+  test('follows errors to code that is outside of any function', () => {
+    const { errors } = overview(fixture('script-app'));
+    expect(errors.map(({ tag, handledAt, endsIn }) => [tag, handledAt.map((place) => place.in), endsIn])).toEqual([
+      ['Note.Full', [], ['worker.ts']],
+      ['Note.Missing', [], ['main.ts']],
+      ['Note.Usage', ['main.ts'], []],
+    ]);
+    const { stdout } = faultline(fixture('script-app'));
+    expect(stdout).toContain('handled     (main.ts:5)');
+    expect(stdout).not.toContain('helpers.ts');
   });
 
   test('says where to start in a project without errors', () => {

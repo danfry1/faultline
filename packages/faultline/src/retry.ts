@@ -7,11 +7,18 @@ import type { AnyResult, Result, ResultError, ResultValue } from './result';
 import { abortError } from './system-errors';
 import type { CancelledError, TimeoutError } from './system-errors';
 import { isOneOf } from './typed-promise';
-import type { ErrorSource } from './typed-promise';
+import type { ErrorSource, InferErrors } from './typed-promise';
 
 type Predicate<E> = (error: E) => boolean;
 
-export interface RetryOptions<E, On, S extends AbortSignal | undefined> {
+/** The errors that are retried: those named in `on`, or any if a function decides. */
+type Retried<E extends AppError, On> = On extends ErrorSource
+  ? string extends E['_tag']
+    ? Extract<InferErrors<On>, AppError>
+    : Extract<E, { readonly _tag: Extract<InferErrors<On>, AppError>['_tag'] }>
+  : E;
+
+export interface RetryOptions<E extends AppError, On, S extends AbortSignal | undefined> {
   /** The errors that may go away by themselves, or a function that recognizes them. Any other is returned at once. */
   readonly on: On;
   /** How often to run the function at most, counting the first time. 3 by default. */
@@ -20,7 +27,7 @@ export interface RetryOptions<E, On, S extends AbortSignal | undefined> {
    * Milliseconds to wait before the next attempt. By default about 200, then twice as long
    * each time up to about 10 seconds.
    */
-  readonly delay?: number | ((error: E, attempt: number) => number);
+  readonly delay?: number | ((error: Retried<E, On>, attempt: number) => number);
   /** Stops waiting when aborted, with `System.Timeout` or `System.Cancelled`. It covers all attempts together. */
   readonly signal?: S;
 }
@@ -65,7 +72,7 @@ export function retry<
   S extends AbortSignal | undefined = undefined,
 >(
   fn: (signal: S) => R | PromiseLike<R>,
-  options: RetryOptions<ResultError<R>, On & CheckOn<On, ResultError<R>>, S>,
+  options: RetryOptions<ResultError<R>, On, S> & { readonly on: CheckOn<On, ResultError<R>> },
 ): Promise<Result<ResultValue<R>, ResultError<R> | Aborted<S>>>;
 export async function retry(
   fn: (signal: AbortSignal | undefined) => AnyResult | PromiseLike<AnyResult>,

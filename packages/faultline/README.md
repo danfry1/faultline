@@ -96,6 +96,8 @@ npm install faultline
 npm install -D eslint-plugin-faultline  # recommended
 ```
 
+Faultline supports TypeScript 7.1 and later.
+
 Moving an existing codebase? Start with the guide for [`try`/`catch` and `Error` classes](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-try-catch.md) or for [neverthrow](https://github.com/danfry1/faultline/blob/main/docs/migrating-from-neverthrow.md).
 
 ## The Adoption Path
@@ -155,10 +157,10 @@ async function getUser(id: string): Promise<User> {
 }
 ```
 
-**Turn on the lint rules** in [Oxlint](https://oxc.rs) ([ESLint works too](https://github.com/danfry1/faultline/blob/main/docs/linting.md#eslint)). They read types with TypeScript 7:
+**Turn on the lint rules** in [Oxlint](https://oxc.rs) ([ESLint works too](https://github.com/danfry1/faultline/blob/main/docs/linting.md#eslint)). Install it as well:
 
 ```bash
-npm install -D oxlint typescript@7
+npm install -D oxlint
 ```
 
 ```js
@@ -747,7 +749,7 @@ It follows every error from the line that creates it, through the functions that
 -   clients see    seatsLeft
 ```
 
-The command comes with the `faultline` package. It and the lint rules need TypeScript 7.1 or later in the project; the library works with TypeScript 5 and later.
+The command comes with the `faultline` package.
 
 ## API Reference
 

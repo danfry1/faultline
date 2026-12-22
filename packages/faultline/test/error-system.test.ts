@@ -489,3 +489,14 @@ describe('defineErrors with explicit codes', () => {
     expect(errors.Unauthorized().code).toBe('ERR_AUTH_401');
   });
 });
+
+test('a printed error shows only what it has', () => {
+  const { Plain, Full } = defineErrors('Print', { Plain: {}, Full: { status: 404, message: (data: { id: string }) => data.id } });
+  expect(Object.keys(Plain()).sort()).toEqual(['_tag', 'code', 'name']);
+  expect(Object.keys(Full({ id: '1' }).withContext({ operation: 'load' })).sort()).toEqual(['_tag', 'code', 'context', 'data', 'name', 'status']);
+  expect(Object.getOwnPropertySymbols(Plain())).toEqual([]);
+
+  const plain = Plain();
+  expect([plain.status, plain.data, plain.context, isAppError(plain)]).toEqual([undefined, undefined, [], true]);
+  expect(Object.isFrozen(plain.context)).toBe(true);
+});

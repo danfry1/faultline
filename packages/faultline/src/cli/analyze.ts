@@ -86,6 +86,9 @@ export interface Overview {
   readonly problems: readonly Problem[];
 }
 
+/** Files that only call the code of a project, besides the `*.test.ts` ones that are never read. */
+const TRIES_CODE = /(^|\/)(tests?|e2e)\/|\.stories\.[cm]?[jt]sx?$/;
+
 /** Stands for the errors of a function that can fail with any `AppError`. */
 export const ANY_ERROR = '(any)';
 
@@ -439,7 +442,7 @@ export function analyzeProject(directory: string): Overview {
     };
   };
   // By position: projects that share a file have their own nodes for it
-  const idOf = (node: TS.Node): string => `${node.getSourceFile().fileName}:${node.pos}`;
+  const idOf = (node: TS.Node): string => ts.isSourceFile(node) ? node.fileName : `${node.getSourceFile().fileName}:${node.pos}`;
   const errorEntry = (tag: string): Mutable<ErrorEntry> => {
     let entry = errors.get(tag);
     if (!entry) {
@@ -453,6 +456,7 @@ export function analyzeProject(directory: string): Overview {
     for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
       const id = idOf(current);
       if (functions.has(id) && (declaresFunction(current) || (functions.get(id)?.isInline && isFunctionLiteral(current)))) return id;
+      if (ts.isSourceFile(current) && functions.has(id)) return id;
     }
     return undefined;
   };
@@ -512,6 +516,7 @@ export function analyzeProject(directory: string): Overview {
 
   addRoutes();
   addNextFiles();
+  addScripts();
 
   // Names are how functions refer to each other, so tell those with the same one apart
   const byName = new Map<string, Mutable<FunctionEntry>[]>();
@@ -805,6 +810,22 @@ export function analyzeProject(directory: string): Overview {
       const below = pages.filter((page) => page.does === 'page' && page.project === project && page.folders.includes(folders[0] ?? ''));
       const found = does === 'page' ? [folders] : !isExtra ? [folders.slice(1)] : below.map((page) => page.folders);
       for (const around of found) functions.get(nearest(project, around) ?? '')?.receives.add(id);
+    }
+  }
+
+  /** Code outside of any function, such as the last lines of a command-line tool, or a callback of a library. */
+  function addScripts(): void {
+    for (const { file } of files) {
+      const at = { ...locate(file), line: 1 };
+      if (TRIES_CODE.test(at.file)) continue;
+      declarations.set(idOf(file), file);
+      functions.set(idOf(file), {
+        entry: { name: at.file, ...at, exported: false, errors: [], calls: [] },
+        receives: new Set(), callees: new Set(), isResult: false, isAsync: false,
+        rejects: new Set(), unguarded: new Set(), passed: new Set(), creates: new Set(), gives: [],
+      });
+      // Nothing can declare what it throws
+      routes.set(idOf(file), []);
     }
   }
 

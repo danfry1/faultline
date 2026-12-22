@@ -238,4 +238,4 @@ To add it to pull requests, print it in a `diff` block, which GitHub colors:
 
 In a project that does not use faultline yet, it lists every `throw new …` by class and file, as a place to start.
 
-The command comes with the `faultline` package and needs TypeScript 7.1 or later, like the lint rules.
+The command comes with the `faultline` package.
