@@ -3,11 +3,10 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
+    # The changelog changes only when a release PR merges, so the site describes the released
+    # version. To publish a docs fix between releases, run this workflow by hand.
     paths:
-      - 'website/**'
-      - 'docs/*.md'
-      - 'scripts/build-site.ts'
-      - '.github/workflows/pages.yml'
+      - 'packages/faultline/CHANGELOG.md'
   workflow_dispatch:
 
 permissions: read-all
