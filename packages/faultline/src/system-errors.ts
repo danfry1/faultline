@@ -72,7 +72,7 @@ export type CombinedAppError<E extends AppError = AppError> = AppError<
 const CombinedFactory = defineError({
   tag: 'System.Combined',
   message: (data: { errors: readonly { readonly index: number; readonly error: AppError }[] }) =>
-    `Combined error with ${data.errors.length} ${data.errors.length === 1 ? 'failure' : 'failures'}`,
+    `${data.errors.length} ${data.errors.length === 1 ? 'error' : 'errors'} occurred`,
 });
 
 /**

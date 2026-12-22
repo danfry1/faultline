@@ -405,8 +405,8 @@ describe('System.Combined', () => {
   test('its message counts the failures', () => {
     const failed = err(UserErrors.NotFound({ userId: '1' }));
     const messageOf = (results: (typeof failed)[]) => all(results).match({ ok: () => '', _: (error) => error.message });
-    expect(messageOf([failed])).toBe('Combined error with 1 failure');
-    expect(messageOf([failed, failed])).toBe('Combined error with 2 failures');
+    expect(messageOf([failed])).toBe('1 error occurred');
+    expect(messageOf([failed, failed])).toBe('2 errors occurred');
   });
 });
 

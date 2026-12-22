@@ -114,3 +114,13 @@ describe.each(['Oxlint', 'ESLint'] as const)('torture fixtures: %s', (linter) =>
     });
   }
 });
+
+test('the recommended preset checks attempt, but not catch blocks', async () => {
+  const { rules } = faultline.configs.recommended;
+  const linted = JSON.parse(
+    run([join(TORTURE_ROOT, 'eslint.mjs'), join(work, 'plugin.mjs'), JSON.stringify(rules), input('attempts'), input('catch-coverage')]),
+  ) as { messages: { ruleId: string | null; line: number }[] }[];
+  const lines = linted.map(({ messages }) => messages.filter(({ ruleId }) => ruleId === 'faultline/uncovered-catch').map(({ line }) => line));
+  const expected = await loadExpectations('attempts');
+  expect(lines).toEqual([expected.filter((e) => e.messageId === 'hiddenError').map(({ line }) => line), []]);
+});

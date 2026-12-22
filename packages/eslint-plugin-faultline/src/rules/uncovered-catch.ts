@@ -26,7 +26,13 @@ const propertyOf = (node: TSESTree.Node | undefined, name: string): TSESTree.Pro
         property.type === 'Property' && property.key.type === 'Identifier' && property.key.name === name)
     : undefined;
 
-export const uncoveredCatch = createRule({
+type Options = [{ only?: 'attempt' }?];
+
+export const uncoveredCatch = createRule<
+  | 'uncoveredCatch' | 'uncheckedCatch' | 'droppedError' | 'hiddenError'
+  | 'keepErrors' | 'addToNarrowed' | 'keepForThese' | 'rethrowThese',
+  Options
+>({
   name: 'uncovered-catch',
   meta: {
     type: 'problem',
@@ -49,13 +55,26 @@ export const uncoveredCatch = createRule({
       rethrowThese: 'Rethrow {{errors}}',
     },
     hasSuggestions: true,
-    schema: [],
+    schema: [
+      {
+        type: 'object',
+        properties: {
+          only: {
+            type: 'string',
+            enum: ['attempt'],
+            description: 'Checks calls of attempt() and attemptAsync(), and leaves catch blocks alone.',
+          },
+        },
+        additionalProperties: false,
+      },
+    ],
   },
   create(context) {
     const opened = getTypeServices(context);
     if (!opened) return {};
     const services = opened;
     const { checker, toTs, ask } = services;
+    const checksCatches = context.options[0]?.only !== 'attempt';
 
     /** What to call a function in a message: `this.repo.find`, or only `find` when it is a long expression. */
     const nameOf = (callee: TSESTree.Node): string => {
@@ -162,7 +181,7 @@ export const uncoveredCatch = createRule({
           return;
         }
 
-        const fn = rejectionHandlerOf(node);
+        const fn = checksCatches ? rejectionHandlerOf(node) : undefined;
         // A handler defined elsewhere is given the error, and is not analyzed
         if (!fn || !isInlineFunction(fn)) return;
         // In `load().then(use).catch(…)`, report once for the chain
@@ -180,7 +199,7 @@ export const uncoveredCatch = createRule({
       },
 
       TryStatement(node: TSESTree.TryStatement) {
-        if (!node.handler) return;
+        if (!node.handler || !checksCatches) return;
 
         const handler: Handler = { node: node.handler, param: node.handler.param, body: node.handler.body };
         checks.push({ sources: sourcesIn(node.block), check: (failures) => checkHandler(handler, failures) });

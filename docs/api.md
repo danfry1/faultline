@@ -17,7 +17,7 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 
 | Export | Description |
 |---|---|
-| `ok(value)` | Create a success result |
+| `ok(value)` | Create a success result. Without a value: `ok(undefined)` |
 | `err(error)` | Create a failure result |
 | `isOk(result)` / `isErr(result)` | Whether it is a success or a failure |
 

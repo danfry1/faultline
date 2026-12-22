@@ -15,7 +15,7 @@ function getUser(id: string) {
 // Result<User, User.NotFound>, inferred
 ```
 
-An async function returns `Promise<Result>`. There is no separate async type.
+An async function returns `Promise<Result>`. There is no separate async type. When there is nothing to return, write `ok(undefined)`.
 
 Write the type out where you want it checked: `Result<User, Infer<typeof UserErrors.NotFound>>`.
 
@@ -99,7 +99,7 @@ if (isErr(result)) {
 }
 ```
 
-The errors arrive as one `System.Combined`. `flattenErrors` lists its members, or the error itself if there is only one.
+The errors always arrive as one `System.Combined`, even if only one check failed, so handle that tag in `.match()`. `flattenErrors` lists what is in it. Given any other error, it lists that error.
 
 ## Recover from an error
 
@@ -175,11 +175,11 @@ A declined card comes back at once. Naming an error that `chargeCard` never retu
 `on` takes a definition, a group, a list, or a function. The function runs three times at most, with a wait of about 200 ms that doubles each time. Change that with `attempts` and `delay`, which can read the error:
 
 ```ts
-const charge = await retry(() => chargeCard(user, cart.total), {
+const charge = await retry((signal) => chargeCard(user, cart.total, signal), {
   on: (error) => error._tag === 'Payment.Unavailable',
   attempts: 5,
   delay: (error, attempt) => attempt * 1_000,
-  signal: AbortSignal.timeout(30_000), // for all attempts together
+  signal: AbortSignal.timeout(30_000), // for all attempts together, and given to the function
 });
 ```
 

@@ -7,6 +7,8 @@ export const Errors = defineErrors('Order', {
   Internal: {},
 });
 
+const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 }, Forgotten: { status: 400 } });
+
 export const load = throws(Errors, async (id: string) => {
   if (id === '') throw Errors.Missing();
   if (id === '0') throw Errors.Closed();
@@ -65,7 +67,26 @@ export const genericResult = (id: string) => sendGeneric(check(id));
 
 export const asResponse = (id: string) => toResponse(check(id));
 
+type Handler = (id: string) => Promise<Response>;
+const withErrors = (handler: Handler): Handler => async (id) => {
+  try {
+    return await handler(id);
+  } catch (thrown) {
+    return toErrorResponse(thrown);
+  }
+};
+export const wrapped = withErrors(async (id) => Response.json(await load(id)));
+
+export interface Payments { charge(id: string): Result<string, ReturnType<typeof PaymentErrors.Declined>> }
+
 // Do not
+
+const logErrors = (handler: Handler): Handler => async (id) =>
+  handler(id).catch((thrown) => {
+    console.error(thrown);
+    return new Response('sorry');
+  });
+export const onlyLogged = logErrors(async (id) => Response.json(await load(id)));
 
 const describe = (result: Result<unknown, AppError>) => (isErr(result) ? result.error.message : 'fine');
 const own = { toResponse: (_result: Result<unknown, AppError>) => 'fine' };

@@ -60,19 +60,13 @@ type NameOf<T> = [T] extends [string]
         ? NameOf<Item> extends infer Name extends Primitive ? `${Name}[]` : never
         : never;
 
-/** Every value of a literal union must be listed, or the client would reject a valid one. */
-type OneOf<T, Check> = Check extends readonly (infer Listed)[]
-  ? [T] extends [Listed] ? readonly T[] : { readonly 'missing values': Exclude<T, Listed> }
-  : readonly T[];
-
 /** The checks that prove a field has type `T`. */
-type ChecksFor<T, Check> =
+type ChecksFor<T> =
   | StandardSchema<T>
   | ([NotJson<T>] extends [never]
       ?
           | ((value: unknown) => value is T)
           | NameFor<T>
-          | ([T] extends [string | number | boolean] ? OneOf<T, Check> : never)
       : never);
 
 /** A name is checked on its own, so that a wrong one is answered with the right one. */
@@ -80,13 +74,22 @@ type CheckName<T, Name> = [NameFor<T>] extends [never]
   ? { readonly 'no name describes this type: use a type guard or a schema': never }
   : [Name] extends [NameFor<T>] ? unknown : { readonly 'the check for this field is': NameFor<T> };
 
+/** Every value has to be listed, or the client would reject a valid one. */
+type CheckList<T, Listed, List> = [T] extends [string | number | boolean]
+  ? [T] extends [Listed]
+    ? List extends readonly T[] ? unknown : readonly T[]
+    : { readonly 'add these values to the list': Exclude<T, Listed> }
+  : ChecksFor<T>;
+
 type NameFor<T> = undefined extends T ? `${NameOf<Exclude<T, undefined>>}?` : NameOf<T>;
 
 export type CheckedFields<Data, Fields> = {
   readonly [K in keyof Fields]: K extends keyof Data
     ? Fields[K] extends string
       ? CheckName<Data[K], Fields[K]>
-      : ChecksFor<Data[K], Fields[K]>
+      : Fields[K] extends readonly (infer Listed)[]
+        ? CheckList<Data[K], Listed, Fields[K]>
+        : ChecksFor<Data[K]>
     : { readonly 'data has no field with this name': never };
 };
 

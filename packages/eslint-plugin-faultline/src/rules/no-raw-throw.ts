@@ -1,6 +1,8 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { isRethrow } from '../utils/catch-clause';
 import { createRule } from '../utils/create-rule';
+import { sourceTags } from '../utils/type-analysis';
+import { getTypeServices } from '../utils/type-services';
 
 type Options = [{ allowAppErrors?: boolean }?];
 
@@ -50,7 +52,7 @@ function isUnreachable(node: TSESTree.ThrowStatement): boolean {
   return false;
 }
 
-export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Options>({
+export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'notCalled', Options>({
   name: 'no-raw-throw',
   meta: {
     type: 'suggestion',
@@ -63,6 +65,8 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Opti
         'Raw throw detected. Prefer typed errors from defineErrors() or wrap with attempt()/attemptAsync().',
       noRawThrowUseFactory:
         'Raw throw of native Error. Use a typed error factory from defineErrors() instead.',
+      notCalled:
+        'This throws the definition, not an error. Call it: {{name}}(…).',
     },
     schema: [
       {
@@ -82,6 +86,13 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Opti
   create(context) {
     const allowAppErrors = context.options[0]?.allowAppErrors ?? false;
 
+    /** Whether this is `UserErrors.NotFound`, without the call that makes an error of it. */
+    function isDefinition(argument: TSESTree.Expression): boolean {
+      if (argument.type !== 'Identifier' && argument.type !== 'MemberExpression') return false;
+      const services = getTypeServices(context);
+      return services !== undefined && services.ask([sourceTags(services.checker, services.toTs(argument))]).flat().length > 0;
+    }
+
     return {
       ThrowStatement(node) {
         const argument = node.argument;
@@ -91,6 +102,11 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory', Opti
 
         if (allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
           // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode
+          return;
+        }
+
+        if (argument && isDefinition(argument)) {
+          context.report({ node, messageId: 'notCalled', data: { name: context.sourceCode.getText(argument) } });
           return;
         }
 

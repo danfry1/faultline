@@ -71,6 +71,8 @@ describe('expectThrown', () => {
     expect(native).toMatchObject({ message: 'Expected User.NotFound, but got TypeError: boom', cause });
     expect(failureOf(() => expectThrown(() => 1, UserErrors)).message)
       .toBe('Expected one of User.NotFound, User.Unauthorized, but nothing was thrown. Returned: 1');
+    expect(failureOf(() => expectThrown(() => { throw UserErrors.NotFound; }, UserErrors.NotFound)).message)
+      .toBe('Expected User.NotFound, but got the definition of User.NotFound, which was not called');
     await expect(expectThrown(() => loadUser('secret'), UserErrors.NotFound)).rejects.toThrow('but got User.Unauthorized');
     await expect(expectThrown(() => loadUser('1'), UserErrors.NotFound)).rejects.toThrow('nothing was thrown');
   });

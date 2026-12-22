@@ -6,7 +6,7 @@ The lint rules report what TypeScript cannot, such as errors that are thrown and
 
 | Preset | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
 |---|---|---|---|---|---|
-| `recommended` | error | error | warn | off | off |
+| `recommended` | error | error | warn | warn, for `attempt` only | off |
 | `strict` | error | error | warn | warn | error |
 | `all` | error | error | error, for every `throw` | error | error |
 
@@ -20,7 +20,7 @@ Start with `recommended`. Move to `strict` once your most-used functions are dec
 Response.json(getUser(id)); // reported: a failure sends its data, context and causes
 ```
 
-An error or a `Result` that is turned into JSON has everything in it, as it does for logs. Send `toErrorResponse(error)`, `toProblemDetails(error)` or the value instead. The rule knows `Response.json`, `new Response(JSON.stringify(…))`, and `json`, `send` and `end` of a response in Express, Fastify, Hono and Node.
+An error or a `Result` that is turned into JSON has everything in it, as it does for logs. Send `toResponse(result)`, `toErrorResponse(error)`, `toProblemDetails(error)` or the value instead. The rule knows `Response.json`, `new Response(JSON.stringify(…))`, and `json`, `send` and `end` of a response in Express, Fastify, Hono and Node.
 
 To send everything to a service that you trust, say so with `serializeError(error)` or `serializeResult(result)`, which are not reported.
 
@@ -65,7 +65,7 @@ const account = await attemptAsync(() => loadUser(id)); // reported if loadUser 
 const kept = await attemptAsync(() => loadUser(id), { errors: UserErrors });
 ```
 
-An error given to `mapUnknown` counts as handled.
+An error given to `mapUnknown` counts as handled. This part is on in every preset. To have it alone, set the rule to `['warn', { only: 'attempt' }]`.
 
 ### throw-type-mismatch
 

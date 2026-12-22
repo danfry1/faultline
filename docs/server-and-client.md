@@ -45,6 +45,16 @@ async function handlePost(request: Request): Promise<Response> {
 
 The value is sent as JSON, as it is, and an error as `toErrorResponse` sends it. `status` and `headers` are for the value only, so an error is never cached by accident. A value of `undefined` makes an empty 204. To log the errors, put `.tapError((error) => logger.error(error.toJSON()))` before it.
 
+A body that is not JSON, or not a form, makes `request.json()` or `request.formData()` throw. That is the client's mistake, so give it a 4xx error of its own, or it is sent as a 500:
+
+```ts
+const RequestErrors = defineErrors('Request', { Malformed: { status: 400, message: 'The body is not valid JSON' } });
+
+const readJson = (request: Request) =>
+  attemptAsync(() => request.json() as Promise<unknown>, { mapUnknown: () => RequestErrors.Malformed() });
+// Result<unknown, Request.Malformed>
+```
+
 > **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes. `Response.json(error)` and `Response.json(result)` send the same. The [`no-leaked-error`](./linting.md#no-leaked-error) lint rule reports them.
 
 ## In your framework
@@ -149,7 +159,7 @@ if (isErr(result)) {
 }
 ```
 
-`fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
+`fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. To use another `fetch`, such as a fake one in a test, pass it as `fetch`. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
 
 To try again when the server is down or the connection is lost, look at the status, which is missing if there was no response:
 

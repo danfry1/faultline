@@ -42,7 +42,7 @@ Faultline is adopted in stages — the presets mirror that path. Start with `rec
 
 | Preset | Stage | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
 |---|---|---|---|---|---|---|
-| `recommended` | 1 — typed factories | `error` | `error` | `warn` (allows `throw AppError`) | off | off |
+| `recommended` | 1 — typed factories | `error` | `error` | `warn` (allows `throw AppError`) | `warn` (`attempt` only) | off |
 | `strict` | 2 — handle errors in catches | `error` | `error` | `warn` | `warn` | `error` |
 | `all` | 3 — Result types everywhere | `error` | `error` | `error` (no throws) | `error` | `error` |
 
@@ -52,7 +52,7 @@ In ESLint, spread the whole preset (`...faultline.configs.strict`). In Oxlint, s
 
 ### `no-leaked-error`
 
-Reports an error or a `Result` that is sent to a client as it is, such as `Response.json(result)` or `res.json(error)`. Its JSON includes `data`, `context` and causes. Use `toErrorResponse`, `toProblemDetails` or `toClientResult`.
+Reports an error or a `Result` that is sent to a client as it is, such as `Response.json(result)` or `res.json(error)`. Its JSON includes `data`, `context` and causes. Use `toResponse`, `toErrorResponse`, `toProblemDetails` or `toClientResult`.
 
 ### `no-unused-result`
 

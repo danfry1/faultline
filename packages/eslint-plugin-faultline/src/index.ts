@@ -22,7 +22,7 @@ interface Rule {
 
 interface Preset {
   plugins: { faultline: { rules: Record<RuleName, Rule> } };
-  rules: Record<`faultline/${RuleName}`, Severity | [Severity, { allowAppErrors: boolean }]>;
+  rules: Record<`faultline/${RuleName}`, Severity | [Severity, { allowAppErrors: boolean } | { only: 'attempt' }]>;
 }
 
 interface Plugin {
@@ -44,7 +44,7 @@ const rules = {
  *
  * Three presets for incremental adoption, which all report ignored Results and errors sent as they are:
  *
- * - **recommended**: use typed error factories instead of `new Error()`.
+ * - **recommended**: use typed error factories instead of `new Error()`, and keep their type in `attempt`.
  * - **strict**: also handle the errors in catch blocks, and declare the ones thrown.
  * - **all**: use Results everywhere, and never throw.
  *
@@ -64,7 +64,7 @@ const plugin: Plugin = {
         'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
         'faultline/no-leaked-error': 'error',
         'faultline/no-unused-result': 'error',
-        'faultline/uncovered-catch': 'off',
+        'faultline/uncovered-catch': ['warn', { only: 'attempt' }],
         'faultline/throw-type-mismatch': 'off',
       },
     },
