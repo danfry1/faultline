@@ -95,11 +95,25 @@ type RequiredKeys<H> = { [K in keyof H]-?: undefined extends H[K] ? never : K }[
  * Unknown values pass. Not an intersection with T, which the compiler would explain member by member.
  * @internal
  */
-export type NotResult<T, Param = T> = 0 extends 1 & T
-  ? Param
-  : [Extract<T, AnyResult>] extends [never]
-    ? Param
-    : { readonly 'this is a Result: pass its .error': never };
+export type NotResult<T, Param = T> = [Includes<T, AnyResult>] extends [true]
+  ? { readonly 'this is a Result: pass its .error': never }
+  : Param;
+
+/**
+ * Whether T has a member that is a `Member`. False for `any`.
+ *
+ * Checks on a parameter are written as `[Includes<…>] extends [true] ? hint : …`. A generic function
+ * that passes its own T on leaves this undecided. The compiler then tries a type like `any`, and
+ * ignores the hint if that cannot reach it. The brackets around `0` give that try a definite
+ * answer; without them no generic function can make the call.
+ * @internal
+ */
+export type Includes<T, Member> = IsAny<T> extends true
+  ? false
+  : [Extract<T, Member>] extends [never] ? false : true;
+
+/** @internal */
+export type IsAny<T> = [0] extends [1 & T] ? true : false;
 
 /** The success type of a Result, or of a union of Results. */
 export type ResultValue<R> = [Extract<R, { readonly _type: 'ok' }>] extends [never]

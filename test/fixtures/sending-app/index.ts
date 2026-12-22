@@ -1,4 +1,5 @@
-import { all, defineErrors, err, fromUnknown, isErrorTag, ok, throws, toErrorResponse, toProblemDetails } from 'faultline';
+import { all, defineErrors, err, fromUnknown, isErr, isErrorTag, ok, throws, toErrorResponse, toProblemDetails } from 'faultline';
+import type { AppError, Result } from 'faultline';
 
 export const Errors = defineErrors('Order', {
   Missing: { status: 404 },
@@ -54,7 +55,18 @@ export async function exceptClosed(id: string) {
   }
 }
 
+const send = (result: Result<unknown, AppError>) =>
+  result.match({ ok: (value) => Response.json(value), _: (error) => toErrorResponse(error) });
+export const wholeResult = (id: string) => send(check(id));
+
+const sendGeneric = <T, E extends AppError>(result: Result<T, E>) =>
+  isErr(result) ? toErrorResponse(result.error) : Response.json(result.value);
+export const genericResult = (id: string) => sendGeneric(check(id));
+
 // Do not
+
+const describe = (result: Result<unknown, AppError>) => (isErr(result) ? result.error.message : 'fine');
+export const onlyDescribed = (id: string) => describe(check(id));
 
 const log = (thrown: unknown) => console.error(thrown);
 export async function logged(id: string) {

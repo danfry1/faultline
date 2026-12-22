@@ -10,7 +10,7 @@ import type { AppError, ErrorFactoryRuntimeMeta } from './error';
 import { fromUnknown } from './from-unknown';
 import { pickFields, readFields } from './expose';
 import { safeGet } from './redaction';
-import type { NotResult } from './result';
+import type { IsAny, NotResult } from './result';
 import { combinedError, flattenErrors, isCombined, SystemErrors } from './system-errors';
 import type { CombinedAppError, UnexpectedError } from './system-errors';
 
@@ -132,10 +132,15 @@ type TagsWithoutStatus<E> = unknown extends E
       ? [Status] extends [undefined] ? Tag : never
       : never;
 
-/** Rejects an error whose type shows it was defined without a status. */
-export type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
-  ? unknown
-  : { readonly 'add a status to the definition of': TagsWithoutStatus<E> };
+type LacksStatus<E> = IsAny<E> extends true ? false : [TagsWithoutStatus<E>] extends [never] ? false : true;
+
+/**
+ * Rejects an error whose type shows it was defined without a status. A generic function does not
+ * show that, so there it passes. See `Includes` for why the condition is written this way.
+ */
+export type RequireStatus<E> = [LacksStatus<E>] extends [true]
+  ? { readonly 'add a status to the definition of': TagsWithoutStatus<E> }
+  : unknown;
 
 /**
  * Converts any thrown value into a response body that is safe to send to a client.
