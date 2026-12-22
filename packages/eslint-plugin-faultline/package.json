@@ -41,13 +41,17 @@
   "license": "MIT",
   "peerDependencies": {
     "eslint": ">=8.40.0",
-    "oxlint": ">=1.88.0"
+    "oxlint": ">=1.88.0",
+    "typescript": ">=7.1.0"
   },
   "peerDependenciesMeta": {
     "eslint": {
       "optional": true
     },
     "oxlint": {
+      "optional": true
+    },
+    "typescript": {
       "optional": true
     }
   },

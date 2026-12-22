@@ -28,10 +28,12 @@
       "peerDependencies": {
         "eslint": ">=8.40.0",
         "oxlint": ">=1.88.0",
+        "typescript": ">=7.1.0",
       },
       "optionalPeers": [
         "eslint",
         "oxlint",
+        "typescript",
       ],
     },
     "packages/faultline": {
@@ -47,6 +49,12 @@
         "tsdown": "0.9.9",
         "typescript": "^5.9.3",
       },
+      "peerDependencies": {
+        "typescript": ">=7.1.0",
+      },
+      "optionalPeers": [
+        "typescript",
+      ],
     },
     "packages/faultline-vscode": {
       "name": "faultline-vscode",
