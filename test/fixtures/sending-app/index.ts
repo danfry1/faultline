@@ -1,4 +1,4 @@
-import { all, defineErrors, err, fromUnknown, isErr, isErrorTag, ok, throws, toErrorResponse, toProblemDetails } from 'faultline';
+import { all, defineErrors, err, fromUnknown, isErr, isErrorTag, ok, throws, toErrorResponse, toProblemDetails, toResponse } from 'faultline';
 import type { AppError, Result } from 'faultline';
 
 export const Errors = defineErrors('Order', {
@@ -63,9 +63,13 @@ const sendGeneric = <T, E extends AppError>(result: Result<T, E>) =>
   isErr(result) ? toErrorResponse(result.error) : Response.json(result.value);
 export const genericResult = (id: string) => sendGeneric(check(id));
 
+export const asResponse = (id: string) => toResponse(check(id));
+
 // Do not
 
 const describe = (result: Result<unknown, AppError>) => (isErr(result) ? result.error.message : 'fine');
+const own = { toResponse: (_result: Result<unknown, AppError>) => 'fine' };
+export const ownFunction = (id: string) => own.toResponse(check(id));
 export const onlyDescribed = (id: string) => describe(check(id));
 
 const log = (thrown: unknown) => console.error(thrown);

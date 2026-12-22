@@ -70,7 +70,8 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | Export | Description |
 |---|---|
 | `toErrorResponse(thrown, options?)` | A `Response` that is safe to send to a client |
-| `toProblemDetails(thrown, options?)` | Only the body of that response, in the RFC 9457 format |
+| `toResponse(result, options?)` | The same for a `Result`: its value as JSON, or its error |
+| `toProblemDetails(thrown, options?)` | Only the body of an error response, in the RFC 9457 format |
 | `fetchResult(url, { errors, data, …init })` | `fetch` that returns the checked body or a typed error |
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `fromProblemDetails(body, sources)` | The same, from a body that is already parsed |

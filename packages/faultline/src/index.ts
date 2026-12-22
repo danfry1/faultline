@@ -74,8 +74,8 @@ export { narrowError, isErrorTag, throws } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
 
 export { fromProblemDetails, toProblemDetails } from './problem-details';
-export { fromErrorResponse, toErrorResponse } from './error-response';
-export type { ErrorResponseOptions, ResponseBody } from './error-response';
+export { fromErrorResponse, toErrorResponse, toResponse } from './error-response';
+export type { ErrorResponseOptions, ResponseBody, ResponseOptions } from './error-response';
 export { fromClientResult, toClientResult } from './client-result';
 export type { ClientResult } from './client-result';
 export { fetchResult } from './fetch-result';

@@ -22,5 +22,5 @@ test('the compiler explains common mistakes', async () => {
   const expected = lines.flatMap((text, i) => (text.startsWith('//! ') ? [{ line: i + 2, hint: text.slice(4) }] : []));
   expect(expected.length).toBeGreaterThan(0);
   expect([...messages.keys()].sort((a, b) => a - b)).toEqual(expected.map(({ line }) => line));
-  expect(expected.filter(({ line, hint }) => !messages.get(line)!.includes(hint))).toEqual([]);
+  expect(expected.filter(({ line, hint }) => !messages.get(line)!.trim().split('\n').at(-1)!.includes(hint))).toEqual([]);
 });

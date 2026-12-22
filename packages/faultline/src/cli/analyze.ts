@@ -31,7 +31,7 @@ export interface ErrorEntry {
   readonly createdAt: readonly Place[];
   /** Where the code names this error to deal with it. */
   readonly handledAt: readonly Place[];
-  /** Functions that send it to clients, with `toErrorResponse`, `toProblemDetails` or `toClientResult`. */
+  /** Functions that send it to clients, with `toErrorResponse`, `toResponse`, `toProblemDetails` or `toClientResult`. */
   readonly sentBy: readonly string[];
   /** Functions that call something that fails with this error, and neither name it, send it nor fail with it. */
   readonly endsIn: readonly string[];
@@ -206,7 +206,8 @@ const calleeName = (node: TS.Node): string | undefined =>
 const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
 
 /** Functions of faultline that turn an error into what a client gets. */
-const SENDS = new Set(['toErrorResponse', 'toProblemDetails', 'toClientResult']);
+const SENDS = new Set(['toErrorResponse', 'toResponse', 'toProblemDetails', 'toClientResult']);
+const TAKES_RESULT = new Set(['toResponse', 'toClientResult']);
 
 /** Whether this declares a function under a name that others can call. */
 function declaresFunction(node: TS.Node): boolean {
@@ -854,10 +855,11 @@ export function analyzeProject(directory: string): Overview {
   function addGiven(call: TS.CallExpression, checker: Checker): void {
     const around = functions.get(functionAround(call) ?? '');
     const name = calleeName(call) ?? '';
-    const to = SENDS.has(name) ? 'client' : resolveFunction(call.expression, checker);
+    // The project may have a function of the same name
+    const to = resolveFunction(call.expression, checker) ?? (SENDS.has(name) ? 'client' : undefined);
     if (!around || !to) return;
     // A function of the project may take either
-    const read = name === 'toClientResult' ? [failureTags] : to === 'client' ? [valueTags] : [valueTags, failureTags];
+    const read = to !== 'client' ? [valueTags, failureTags] : TAKES_RESULT.has(name) ? [failureTags] : [valueTags];
     const types = call.arguments.map((argument) => checker.getTypeAtLocation(argument));
     const tags = unique(types.flatMap((type) => read.flatMap((tagsOf) => tagsOf(checker, type))));
     if (tags.length > 0) around.gives.push({ to, tags });
