@@ -128,6 +128,34 @@ describe('faultline', () => {
       .toContain('  getUser index.ts:9  creates it, does not declare it\n  ├ chained index.ts:');
   });
 
+  test('follows errors from routes to the error handler of the framework', () => {
+    const { errors, functions } = overview(fixture('routes-app'));
+    const callers = (name: string) => functions.find((fn) => fn.name === name)?.calls;
+
+    // Only what leaves the route, by a throw or by `next`. `logErrors` passes it on
+    expect(callers('app error handler')).toEqual([
+      'GET /plain/:id', 'GET /next/:id', 'GET /then/:id', 'GET /made', 'GET /handled/:id', 'showUser', 'GET /users/:id', 'middleware /admin', 'listAccounts', 'Accounts.show',
+    ]);
+    expect(callers('api error handler')).toEqual(['GET /posts/:id', 'GET|HEAD /me', 'session', 'GET /v2/users/:id']);
+    // The nearest handler gets it
+    expect(callers('orders error handler')).toEqual(['POST /orders']);
+    expect(callers('server error handler')).toEqual(['GET /teams/:id', 'PUT /teams', 'GET /v2/teams']);
+
+    expect(errors.find(({ tag }) => tag === 'User.NotFound')).toMatchObject({
+      sentBy: ['app error handler', 'server error handler', 'api error handler'],
+      endsIn: ['GET /caught/:id', 'orders error handler'],
+      undeclaredBy: ['getUser'],
+    });
+    expect(functions.find(({ name }) => name === 'GET /handled/:id')?.errors).toEqual(['User.Banned']);
+  });
+
+  test('ends the path in a route when its app has no error handler', () => {
+    const { errors } = overview(fixture('bare-routes-app'));
+    expect(errors.find(({ tag }) => tag === 'Item.Missing')).toMatchObject({
+      sentBy: ['GET /sent'], endsIn: ['GET /lost'], undeclaredBy: ['load'],
+    });
+  });
+
   test('says where to start in a project without errors', () => {
     const empty = join(dist, 'empty');
     mkdirSync(empty, { recursive: true });

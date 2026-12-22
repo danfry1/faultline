@@ -3,6 +3,8 @@ import type * as TS from '@typescript/native/ast';
 import type { Checker, Type } from '@typescript/native/sync';
 import { ts } from './compiler';
 import { openProject } from './project';
+import { type AppCall, type Framework, joinPaths, readAppCall } from './routes';
+import { isFunctionLiteral, isText, nameOf, nameText, property, unwrap } from './syntax';
 
 export interface Location {
   readonly file: string;
@@ -167,21 +169,6 @@ const returnsPromise = (returnType: Type): boolean =>
 
 // Syntax
 
-/** The expression inside `(x)`, `x as T`, `x satisfies T` and `x!`. */
-function unwrap(node: TS.Expression): TS.Expression {
-  return ts.isParenthesizedExpression(node) ||
-    ts.isAsExpression(node) ||
-    ts.isSatisfiesExpression(node) ||
-    ts.isNonNullExpression(node)
-    ? unwrap(node.expression)
-    : node;
-}
-
-const isText = (node: TS.Node): node is TS.StringLiteral | TS.NoSubstitutionTemplateLiteral =>
-  ts.isStringLiteral(node) || ts.isNoSubstitutionTemplateLiteral(node);
-
-const isFunctionLiteral = (node: TS.Node): boolean => ts.isArrowFunction(node) || ts.isFunctionExpression(node);
-
 /** Whether it is a function, or a call that is given one to wrap, such as `throws(Errors, async () => …)`. */
 function makesFunction(expression: TS.Expression | undefined): boolean {
   if (!expression) return false;
@@ -202,11 +189,6 @@ const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
 
 /** Functions of faultline that turn an error into what a client gets. */
 const SENDS = new Set(['toErrorResponse', 'toProblemDetails']);
-
-const nameText = (name: TS.Node | undefined): string | undefined =>
-  name && (ts.isIdentifier(name) || isText(name) || ts.isPrivateIdentifier(name)) ? name.text : undefined;
-
-const nameOf = (node: TS.Node): TS.Node | undefined => ('name' in node ? (node.name as TS.Node | undefined) : undefined);
 
 /** Whether this declares a function under a name that others can call. */
 function declaresFunction(node: TS.Node): boolean {
@@ -230,17 +212,20 @@ const isNamespace = (node: TS.Node): boolean =>
 /** Calls whose result fails when what they are given does. Others may deal with the error. */
 const PASSES_ON = new Set(['all', 'race', 'map', 'flatMap', 'then', 'finally', 'throws']);
 
-/** Whether a handler ends by throwing what it is given, as in `catch (e) { …; throw e }`. */
+/** Whether this is `next(…)`, which gives an error to the error handler in Express. */
+const isNext = (node: TS.Node): node is TS.CallExpression =>
+  ts.isCallExpression(node) && ts.isIdentifier(node.expression) && node.expression.text === 'next' && node.arguments.length > 0;
+
+/** Whether a handler passes on what it is given, as in `catch (e) { …; throw e }` or `next(e)`. */
 function rethrows(parameter: TS.Node | undefined, body: TS.Node | undefined): boolean {
   const name = nameText(parameter);
   if (!name || !body) return false;
   let found = false;
   const visit = (node: TS.Node): void => {
     if (found || ts.isFunctionLike(node)) return;
-    if (ts.isThrowStatement(node) && node.expression) {
-      const thrown = unwrap(node.expression);
-      if (ts.isIdentifier(thrown) && thrown.text === name) found = true;
-    }
+    const given = ts.isThrowStatement(node) ? node.expression : isNext(node) ? node.arguments[0] : undefined;
+    const passed = given && unwrap(given);
+    if (passed && ts.isIdentifier(passed) && passed.text === name) found = true;
     node.forEachChild(visit);
   };
   visit(body);
@@ -258,26 +243,34 @@ function handlerRethrows(handler: TS.Expression | undefined): boolean {
 /**
  * Whether a failure of this node goes on to the caller of the function `around` it.
  * A promise has to be awaited or returned for that, but a `throw` does not.
+ * The wrapper of a route, as in `const show = asyncHandler(async …)`, leaves its errors to the framework.
  */
-function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string, isThrown = false): boolean {
+function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string, isRoute: boolean, isThrown = false): boolean {
   let used = isThrown;
+  // Once it is thrown, only a \`try\` stops it. Before that, it is a promise that others may deal with
+  let thrown = isThrown;
   for (let node = call; idOf(node) !== around; node = node.parent) {
     const { parent } = node;
     if (!parent) return false;
-    if (ts.isAwaitExpression(parent) || ts.isReturnStatement(parent)) used = true;
+    if (ts.isAwaitExpression(parent)) used = thrown = true;
+    if (ts.isReturnStatement(parent)) used = true;
     if (ts.isArrowFunction(parent) && parent.body === node && !ts.isBlock(node)) used = true;
     if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) {
       const { variableDeclaration, block } = parent.catchClause;
       if (!rethrows(variableDeclaration?.name, block)) return false;
     }
-    if (ts.isCallExpression(parent)) {
+    // The function around it turns it into a promise again
+    if (ts.isFunctionLike(parent)) thrown = false;
+    if (ts.isCallExpression(parent) && !thrown) {
       const name = calleeName(parent);
       // `load().catch(…)` or `load().then(use, handle)`, or given to a function that may handle it
       if (parent.expression === node && ts.isPropertyAccessExpression(node)) {
         const handler = name === 'catch' ? parent.arguments[0] : name === 'then' ? parent.arguments[1] : undefined;
+        if (handler && ts.isIdentifier(handler) && handler.text === 'next') return true;
         if ((name === 'catch' || handler) && !handlerRethrows(handler)) return false;
       }
-      if (parent.expression !== node && !PASSES_ON.has(name ?? '')) return false;
+      const isWrapper = isRoute && idOf(parent.parent) === around;
+      if (parent.expression !== node && !isWrapper && !PASSES_ON.has(name ?? '')) return false;
     }
   }
   return used;
@@ -304,6 +297,16 @@ function provesUnreachable(node: TS.Node): boolean {
     }
   }
   return false;
+}
+
+/** The function that a declaration makes. */
+function functionNode(node: TS.Node): TS.SignatureDeclaration | undefined {
+  if (ts.isFunctionLike(node)) return node as TS.SignatureDeclaration;
+  const initializer = 'initializer' in node ? (node.initializer as TS.Expression | undefined) : undefined;
+  if (!initializer) return undefined;
+  const value = unwrap(initializer);
+  if (ts.isFunctionLike(value)) return value as TS.SignatureDeclaration;
+  return ts.isCallExpression(value) ? value.arguments.map(functionNode).find(Boolean) : undefined;
 }
 
 /** `{ ok: () => … }` given to a call is a list of callbacks, which are part of the function around them. */
@@ -336,18 +339,6 @@ function isExported(node: TS.Node): boolean {
   return false;
 }
 
-function property(node: TS.Expression | undefined, name: string): TS.Expression | undefined {
-  if (!node) return undefined;
-  const object = unwrap(node);
-  if (!ts.isObjectLiteralExpression(object)) return undefined;
-  for (const member of object.properties) {
-    if (nameText(nameOf(member)) !== name) continue;
-    if (ts.isPropertyAssignment(member)) return member.initializer;
-    if (ts.isShorthandPropertyAssignment(member)) return member.name as TS.Identifier;
-  }
-  return undefined;
-}
-
 const keys = (node: TS.Expression | undefined): string[] =>
   node && ts.isObjectLiteralExpression(unwrap(node))
     ? (unwrap(node) as TS.ObjectLiteralExpression).properties.flatMap((member) => nameText(nameOf(member)) ?? [])
@@ -364,6 +355,10 @@ export function analyzeProject(directory: string): Overview {
   const functions = new Map<string, {
     entry: Mutable<FunctionEntry>;
     callees: Set<string>;
+    /** Whether it is written as an argument, as the function of a route is. */
+    isInline?: boolean;
+    /** The functions whose thrown errors the framework gives to this one. */
+    receives: Set<string>;
     /** Whether it returns a promise. If not, its errors are thrown by the call itself. */
     isAsync: boolean;
     /** Tags of the errors it throws, rather than returns: the declared ones, and any others that leave it. */
@@ -377,9 +372,16 @@ export function analyzeProject(directory: string): Overview {
     /** The errors it gives to a function that may send them to clients, or to faultline to do so. */
     gives: { to: string | 'client'; tags: readonly string[] }[];
   }>();
+  /** The node of each function. */
+  const declarations = new Map<string, TS.Node>();
   const boundaries: BoundaryEntry[] = [];
   const rawThrows: RawThrow[] = [];
   const problems: Problem[] = [];
+  const appCalls: { call: AppCall; checker: Checker }[] = [];
+  /** Error handlers, and the app each is for. */
+  const handlers: { framework: Framework; app: string | undefined; id: string }[] = [];
+  /** The functions of routes, which the framework calls. */
+  const routes = new Map<string, { framework: Framework; app: string | undefined }[]>();
   const literals: { tag: string; place: Place }[] = [];
 
   const locate = (node: TS.Node): Location => {
@@ -403,7 +405,7 @@ export function analyzeProject(directory: string): Overview {
   const functionAround = (node: TS.Node): string | undefined => {
     for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
       const id = idOf(current);
-      if (functions.has(id) && declaresFunction(current)) return id;
+      if (functions.has(id) && (declaresFunction(current) || (functions.get(id)?.isInline && isFunctionLiteral(current)))) return id;
     }
     return undefined;
   };
@@ -431,23 +433,33 @@ export function analyzeProject(directory: string): Overview {
       else addDefinitions(call, checker);
       return false;
     }
-    if (declaresFunction(node) && !isCallback(node)) {
-      const signatures = checker.getTypeAtLocation(node).getCallSignatures();
-      const tags = signatures.flatMap((s) => failureTags(checker, s.getReturnType()));
-      const id = idOf(node);
-      functions.set(id, {
-        entry: { name: qualifiedName(node), ...locate(node), exported: isExported(node), errors: unique(tags).sort(), calls: [] },
-        callees: new Set(),
-        isAsync: signatures.some((s) => returnsPromise(s.getReturnType())),
-        rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
-        unguarded: new Set(),
-        passed: new Set(),
-        creates: new Set(),
-        gives: [],
-      });
+    if (ts.isCallExpression(node)) {
+      const appCall = readAppCall(node, checker);
+      if (appCall) appCalls.push({ call: appCall, checker });
     }
+    if (declaresFunction(node) && !isCallback(node)) addFunction(node, qualifiedName(node), checker);
     return undefined;
   });
+
+  function addFunction(node: TS.Node, name: string, checker: Checker, isInline = false): void {
+    const signatures = checker.getTypeAtLocation(node).getCallSignatures();
+    const tags = signatures.flatMap((s) => failureTags(checker, s.getReturnType()));
+    declarations.set(idOf(node), node);
+    functions.set(idOf(node), {
+      entry: { name, ...locate(node), exported: isInline || isExported(node), errors: unique(tags).sort(), calls: [] },
+      ...(isInline ? { isInline } : {}),
+      receives: new Set(),
+      callees: new Set(),
+      isAsync: signatures.some((s) => returnsPromise(s.getReturnType())),
+      rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
+      unguarded: new Set(),
+      passed: new Set(),
+      creates: new Set(),
+      gives: [],
+    });
+  }
+
+  addRoutes();
 
   // Names are how functions refer to each other, so tell those with the same one apart
   const byName = new Map<string, Mutable<FunctionEntry>[]>();
@@ -462,6 +474,10 @@ export function analyzeProject(directory: string): Overview {
     const callee = calleeName(node);
     if (callee === 'defineError' || callee === 'defineErrors') return false;
 
+    if (isNext(node)) {
+      const [given] = node.arguments;
+      for (const tag of given ? errorTags(checker, checker.getTypeAtLocation(given)) : []) functions.get(functionAround(node) ?? '')?.passed.add(tag);
+    }
     if (ts.isCallExpression(node)) {
       const output = outputType(checker, checker.getTypeAtLocation(node.expression));
       if (output) {
@@ -491,12 +507,12 @@ export function analyzeProject(directory: string): Overview {
         rawThrows.push({ type: thrown.expression.getText(), ...placeOf(node) });
       }
       const around = functionAround(node);
-      if (thrown && around && escapes(node, around, idOf, true)) {
+      if (thrown && around && escapes(node, around, idOf, routes.has(around), true)) {
         for (const tag of errorTags(checker, checker.getTypeAtLocation(thrown))) functions.get(around)?.passed.add(tag);
       }
     } else if (isReference(node) && isAwaitedOrReturned(node)) {
       const around = functionAround(node);
-      const tags = around && escapes(node, around, idOf) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
+      const tags = around && escapes(node, around, idOf, routes.has(around)) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
       for (const tag of tags) functions.get(around ?? '')?.passed.add(tag);
       return undefined;
     } else if (isText(node) && !ts.isLiteralTypeNode(node.parent)) {
@@ -505,6 +521,119 @@ export function analyzeProject(directory: string): Overview {
     }
     return undefined;
   });
+
+  /** What an app or router is known by, wherever it is used: the place that declares it. */
+  function appId(expression: TS.Expression, checker: Checker): string | undefined {
+    let node = unwrap(expression);
+    // `new Hono().get(…).post(…)`
+    while (ts.isCallExpression(node) && ts.isPropertyAccessExpression(node.expression)) node = unwrap(node.expression.expression);
+    if (isReference(node)) {
+      let symbol = checker.getSymbolAtLocation(ts.isPropertyAccessExpression(node) ? node.name : node);
+      if (symbol && (symbol.flags & ts.SymbolFlags.Alias) !== 0) symbol = checker.getAliasedSymbol(symbol);
+      const declaration = symbol?.declarations[0]?.resolve();
+      return declaration && idOf(declaration);
+    }
+    return declarationAround(node);
+  }
+
+  /** The variable, property or default export that is given the value of this expression. */
+  function declarationAround(node: TS.Node): string | undefined {
+    for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
+      if (ts.isVariableDeclaration(current) || ts.isPropertyDeclaration(current) || ts.isExportAssignment(current)) return idOf(current);
+      if (ts.isStatement(current)) return undefined;
+    }
+    return undefined;
+  }
+
+  /** The functions in an argument: itself, what it refers to, or what a wrapper such as `asyncHandler(…)` is given. */
+  function functionsIn(argument: TS.Expression, checker: Checker): { node?: TS.Node; id: string }[] {
+    const node = unwrap(argument);
+    if (isFunctionLiteral(node)) return [{ node, id: idOf(node) }];
+    if (isReference(node)) {
+      const id = resolveFunction(node, checker);
+      return id ? [{ id }] : [];
+    }
+    if (!ts.isCallExpression(node)) return [];
+    // `controller.show.bind(controller)`
+    if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'bind') {
+      return functionsIn(node.expression.expression, checker);
+    }
+    const inside = node.arguments.flatMap((given) => functionsIn(given, checker));
+    if (inside.length > 0) return inside;
+    // `app.use(errorHandler())`
+    const id = resolveFunction(node.expression, checker);
+    return id ? [{ id }] : [];
+  }
+
+  /** Makes functions of the routes, and connects them to the error handlers of their app. */
+  function addRoutes(): void {
+    /** The app that a router is part of, and the path it has there. */
+    const mounts = new Map<string, { parent: string | undefined; path?: string }>();
+    /** The path that an app puts before its own routes. */
+    const bases = new Map<string, string>();
+    for (const { call: { does, app, path, given: [made] }, checker } of appCalls) {
+      const id = does === 'base path' && made ? declarationAround(made) : undefined;
+      if (!id || path === undefined) continue;
+      bases.set(id, path);
+      const parent = appId(app, checker);
+      if (parent !== undefined && parent !== id) mounts.set(id, { parent });
+    }
+    for (const { call: { framework, does, app, path, given }, checker } of appCalls) {
+      if (does !== 'mount') continue;
+      for (const child of given) {
+        const parent = appId(app, checker);
+        const plugin = framework === 'fastify' ? pluginParameter(child, checker) : undefined;
+        const id = plugin ? idOf(plugin) : appId(child, checker);
+        if (id && id !== parent) mounts.set(id, { parent, ...(path ? { path } : {}) });
+      }
+    }
+    const prefixOf = (app: string | undefined, seen: readonly string[] = []): string => {
+      const mount = app !== undefined && !seen.includes(app) ? mounts.get(app) : undefined;
+      const base = app === undefined ? undefined : bases.get(app);
+      if (app === undefined || (!mount && base === undefined)) return '';
+      return joinPaths(mount && prefixOf(mount.parent, [...seen, app]), mount?.path, base);
+    };
+
+    for (const { call: { framework, app: target, does, method, path, given }, checker } of appCalls) {
+      if (does === 'mount' || does === 'base path') continue;
+      const app = appId(target, checker);
+      const found = given.flatMap((argument) => functionsIn(argument, checker));
+      for (const [index, { node, id }] of found.entries()) {
+        const where = path === undefined && !prefixOf(app) ? '' : ` ${joinPaths(prefixOf(app), path)}`;
+        const isLast = index === found.length - 1;
+        const name = does === 'handle errors'
+          ? `${target.getText().split(/[\s(]/)[0]} error handler`
+          : does === 'middleware' ? `middleware${where}` : `${method ?? 'ALL'}${where}${isLast ? '' : ' middleware'}`;
+        if (node && !functions.has(id)) addFunction(node, name, checker, true);
+        if (does === 'handle errors') handlers.push({ framework, app, id });
+        else routes.set(id, [...(routes.get(id) ?? []), { framework, app }]);
+      }
+    }
+
+    /** The handlers of the app itself, or of the nearest one around it. */
+    const handlersOf = (framework: Framework, app: string | undefined, seen: readonly string[] = []): string[] => {
+      const own = handlers.filter((handler) => app !== undefined && handler.app === app);
+      if (own.length > 0) return own.map(({ id }) => id);
+      const parent = app === undefined || seen.includes(app) ? undefined : mounts.get(app)?.parent;
+      return parent !== undefined && app !== undefined
+        ? handlersOf(framework, parent, [...seen, app])
+        // It may be added by a function that is given the app
+        : handlers.filter((handler) => handler.framework === framework).map(({ id }) => id);
+    };
+    for (const [route, apps] of routes) {
+      for (const { framework, app } of apps) {
+        for (const handler of handlersOf(framework, app)) if (handler !== route) functions.get(handler)?.receives.add(route);
+      }
+    }
+  }
+
+  /** The `app` in `app.register(async (app) => …)`, which stands for a router in Fastify. */
+  function pluginParameter(plugin: TS.Expression, checker: Checker): TS.Node | undefined {
+    const [found] = functionsIn(plugin, checker);
+    const node = found?.node ?? (found && declarations.get(found.id));
+    const literal = node && functionNode(node);
+    return literal?.parameters[0];
+  }
 
   function addCreation(call: TS.CallExpression, output: Type, checker: Checker): void {
     const around = functions.get(functionAround(call) ?? '');
@@ -536,7 +665,7 @@ export function analyzeProject(directory: string): Overview {
     const caller = around && around !== id ? functions.get(around) : undefined;
     if (!id || !around || !caller) return;
     caller.callees.add(id);
-    if (escapes(call, around, idOf, target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
+    if (escapes(call, around, idOf, routes.has(around), target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
   }
 
   function visitCreations(node: TS.Node, checker: Checker): void {
@@ -671,20 +800,35 @@ export function analyzeProject(directory: string): Overview {
       }
     }
   }
+  /** Whether an error handler gives what it gets to the next one. */
+  const forwards = (id: string): boolean => {
+    const node = declarations.get(id);
+    const handler = node && functionNode(node);
+    const [parameter] = handler?.parameters ?? [];
+    return rethrows(parameter && nameOf(parameter), handler && 'body' in handler ? (handler.body as TS.Node | undefined) : undefined);
+  };
   const failuresOf = (id: string): string[] => unique([...(functions.get(id)?.entry.errors ?? []), ...(leaks.get(id) ?? [])]);
 
-  for (const [id, { entry, callees, creates, gives }] of functions) {
+  // Nothing can declare what a route throws. The framework gives it to the error handler, if there is one
+  const answered = new Set([...functions.values()].flatMap(({ receives }) => [...receives]));
+  for (const id of answered) {
+    const route = functions.get(id);
+    if (route) route.entry.errors = unique([...route.entry.errors, ...(leaks.get(id) ?? [])]).sort();
+  }
+
+  for (const [id, { entry, callees, creates, gives, receives }] of functions) {
     const sent = new Set(gives.filter(({ to }) => sends(to)).flatMap(({ tags }) => tags));
     const failing = [...callees].filter((callee) => failuresOf(callee).length > 0);
-    const received = new Set(failing.flatMap(failuresOf));
-    entry.calls = unique(failing.flatMap((callee) => functions.get(callee)?.entry.name ?? []));
-    for (const tag of unique([...entry.errors, ...received, ...creates])) {
+    const failingRoutes = [...receives].filter((route) => (functions.get(route)?.rejects.size ?? 0) > 0);
+    const gets = new Set([...failing.flatMap(failuresOf), ...failingRoutes.flatMap((route) => [...(functions.get(route)?.rejects ?? [])])]);
+    entry.calls = unique([...failing, ...failingRoutes].flatMap((callee) => functions.get(callee)?.entry.name ?? []));
+    for (const tag of unique([...entry.errors, ...gets, ...creates])) {
       if (tag === ANY_ERROR || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
       const error = errorEntry(tag);
       // What is left after `if (isErrorTag(…)) return` is not in the type of a caught error
       if (sent.has(tag) || (sent.has(ANY_ERROR) && !isHandledIn(error, entry.name))) error.sentBy.push(entry.name);
-      else if (leaks.get(id)?.has(tag)) error.undeclaredBy.push(entry.name);
-      else if (!isHandledIn(error, entry.name) && received.has(tag)) error.endsIn.push(entry.name);
+      else if (leaks.get(id)?.has(tag)) (routes.has(id) ? error.endsIn : error.undeclaredBy).push(entry.name);
+      else if (!isHandledIn(error, entry.name) && gets.has(tag) && !(receives.size > 0 && forwards(id))) error.endsIn.push(entry.name);
     }
   }
 

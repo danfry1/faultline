@@ -123,6 +123,22 @@ Booking errors.ts
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that throw an error, or let one through, without saying so: wrap them in `throws` to have the linter check their callers. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
 
+### Routes and error handlers
+
+In Express, Hono and Fastify, a route throws and the framework gives the error to one handler for the whole app. The command follows it there:
+
+```
+User errors.ts
+  NotFound  404
+    created     getUser (users.ts:9)
+    reaches     GET /users/:id
+    sent by     app error handler
+```
+
+A route has the path of the router it is part of, and the nearest error handler gets its errors. In Express, `next(error)` and `.catch(next)` count as passing one on. If an app has no error handler, the error `ends in` the route, and the framework answers with a response of its own.
+
+Express 4 does not catch what an `async` route throws, so wrap those routes or call `next`. The command assumes Express 5, which does.
+
 ### Look up one error
 
 When an error turns up in the logs, `npx faultline explain` tells its story. It takes the tag, the code, or a part of either:
