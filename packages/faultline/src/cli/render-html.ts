@@ -54,7 +54,7 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
   const list = (title: string, items: HTMLElement[]): Child[] =>
     items.length > 0 ? [h('h3', {}, title), h('ul', {}, ...items)] : [];
   const functionNamed = new Map(functions.map((fn) => [fn.name, fn]));
-  const failing = functions.filter((fn) => fn.errors.length > 0);
+  const failing = functions.filter((fn) => fn.errors.length > 0 || errors.some((error) => error.undeclaredBy.includes(fn.name)));
 
   /** The functions an error goes through, from where it is created to where it is handled. */
   function flow(error: ErrorEntry): HTMLElement | undefined {
@@ -67,7 +67,7 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
       else {
         steps.set(name, {
           name, role, place, target: fn?.name,
-          from: (fn?.calls ?? []).filter((callee) => functionNamed.get(callee)?.errors.includes(error.tag)),
+          from: (fn?.calls ?? []).filter((callee) => functionNamed.get(callee)?.errors.includes(error.tag) || error.undeclaredBy.includes(callee)),
         });
       }
     };
@@ -157,9 +157,9 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
       h('div', { class: 'facts muted' }, h('code', {}, at(fn)), h('span', {}, fn.exported ? 'Exported' : 'Not exported')),
       ...(fn.errors.length > 0
         ? list('Can fail with', fn.errors.map((tag) => h('li', {}, errors.some((e) => e.tag === tag) ? link('errors', tag) : 'any error')))
-        : [h('p', { class: 'muted' }, errors.some((e) => e.undeclaredBy.includes(fn.name))
-          ? 'Lets errors of what it calls through without declaring them.'
-          : 'Handles the errors of what it calls.')]),
+        : []),
+      ...list('Throws without declaring', errors.filter((e) => e.undeclaredBy.includes(fn.name)).map((e) => h('li', {}, link('errors', e.tag)))),
+      ...(failing.includes(fn) ? [] : [h('p', { class: 'muted' }, 'Handles the errors of what it calls.')]),
       ...list('Calls', names(fn.calls)),
       ...list('Called by', names(functions.filter((other) => other.calls.includes(fn.name)).map((other) => other.name))),
     ];

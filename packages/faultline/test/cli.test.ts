@@ -1,5 +1,5 @@
 import { afterAll, beforeAll, describe, expect, test } from 'bun:test';
-import { mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import type { Overview } from '../src/cli/analyze';
@@ -107,7 +107,32 @@ describe('faultline', () => {
     expect(stdout).not.toContain('(index.ts) (index.ts');
   });
 
+  test('follows errors that are thrown without `throws`', () => {
+    const { errors } = overview(fixture('throwing-app'));
+    const ends = (tag: string) => {
+      const { undeclaredBy, endsIn, sentBy } = errors.find((error) => error.tag === tag)!;
+      return { undeclaredBy, endsIn, sentBy };
+    };
+
+    expect(ends('User.NotFound')).toEqual({
+      undeclaredBy: ['getUser', 'getName', 'parseId', 'sync', 'withCause', 'forwarded', 'rethrown', 'even', 'odd', 'drifted'],
+      endsIn: ['swallowed', 'wrapped', 'otherVariable'],
+      sentBy: ['handler'],
+    });
+    // Handles `User.NotFound`, and passes on the rest
+    expect(ends('User.Unauthorized')).toEqual({ undeclaredBy: ['getUser', 'getName', 'forwarded', 'rethrown', 'handled', 'chained'], endsIn: ['swallowed', 'wrapped', 'otherVariable'], sentBy: ['handler'] });
+
+    const { stdout } = faultline(fixture('throwing-app'));
+    expect(stdout).toStartWith('2 errors · 12 functions that can fail');
+    expect(faultline('explain', 'User.Unauthorized', fixture('throwing-app')).stdout)
+      .toContain('  getUser index.ts:9  creates it, does not declare it\n  ├ chained index.ts:');
+  });
+
   test('says where to start in a project without errors', () => {
+    const empty = join(dist, 'empty');
+    mkdirSync(empty, { recursive: true });
+    expect(faultline(empty)).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('Start with `defineErrors`') });
+
     const { rawThrows } = overview(fixture('untyped-app'));
     expect(rawThrows).toEqual([
       { type: 'Error', file: 'index.ts', line: 3, in: 'load' },
@@ -189,5 +214,7 @@ Handled by name
   test('explains itself, and rejects options it does not know', () => {
     expect(faultline('--help')).toMatchObject({ exitCode: 0, stdout: expect.stringContaining('Usage: faultline') });
     expect(faultline('--nope')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('--nope') });
+    expect(faultline('chekc')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('There is no command or folder "chekc".') });
+    expect(faultline('package.json')).toMatchObject({ exitCode: 2, stderr: expect.stringContaining('package.json is a file.') });
   });
 });

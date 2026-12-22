@@ -31,6 +31,8 @@ export function pathOf(tag: string, functions: readonly FunctionEntry[]): Functi
   return [...ordered];
 }
 
+const START = 'https://danfry1.github.io/faultline/docs/getting-started.html';
+
 type Row = readonly [label: string, items: readonly string[]];
 
 const LABEL_WIDTH = 12;
@@ -105,11 +107,17 @@ export function renderOverview({ errors, functions: all, boundaries, rawThrows, 
   const dim: Style = color ? (text) => styleText('dim', text) : plain;
   const own = errors.filter((error) => error.definedAt);
   const functions = all.filter((fn) => fn.errors.length > 0);
+  const undeclared = new Set(errors.flatMap((error) => error.undeclaredBy));
+  const failing = all.filter((fn) => fn.errors.length > 0 || undeclared.has(fn.name));
+
+  if (own.length === 0 && failing.length === 0 && rawThrows.length === 0) {
+    return `No errors are defined with faultline here yet, and nothing throws one.\nStart with \`defineErrors\`: ${START}`;
+  }
 
   const lines = [
     [
       count(own.length, 'error'),
-      `${count(functions.length, 'function')} that can fail`,
+      `${count(failing.length, 'function')} that can fail`,
       count(boundaries.length, 'boundary', 'boundaries'),
       ...(rawThrows.length > 0 ? [count(rawThrows.length, 'untyped throw')] : []),
       count(problems.length, 'problem'),

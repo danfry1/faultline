@@ -162,6 +162,9 @@ const rejectionTags = (checker: Checker, returnType: Type): string[] =>
     return error ? errorTags(checker, error) : [];
   });
 
+const returnsPromise = (returnType: Type): boolean =>
+  membersOf(returnType).some((member) => ['Promise', 'TypedPromise'].includes(member.getSymbol()?.name ?? ''));
+
 // Syntax
 
 /** The expression inside `(x)`, `x as T`, `x satisfies T` and `x!`. */
@@ -225,21 +228,55 @@ const isNamespace = (node: TS.Node): boolean =>
     ts.isObjectLiteralExpression(unwrap(node.initializer)));
 
 /** Calls whose result fails when what they are given does. Others may deal with the error. */
-const PASSES_ON = new Set(['all', 'race', 'map', 'flatMap', 'then', 'finally']);
+const PASSES_ON = new Set(['all', 'race', 'map', 'flatMap', 'then', 'finally', 'throws']);
 
-/** Whether a rejection of this call goes on to the caller of the function `around` it. */
-function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string): boolean {
-  let used = false;
+/** Whether a handler ends by throwing what it is given, as in `catch (e) { …; throw e }`. */
+function rethrows(parameter: TS.Node | undefined, body: TS.Node | undefined): boolean {
+  const name = nameText(parameter);
+  if (!name || !body) return false;
+  let found = false;
+  const visit = (node: TS.Node): void => {
+    if (found || ts.isFunctionLike(node)) return;
+    if (ts.isThrowStatement(node) && node.expression) {
+      const thrown = unwrap(node.expression);
+      if (ts.isIdentifier(thrown) && thrown.text === name) found = true;
+    }
+    node.forEachChild(visit);
+  };
+  visit(body);
+  return found;
+}
+
+/** Whether `.catch(handler)` or `.then(use, handler)` throws what it is given. */
+function handlerRethrows(handler: TS.Expression | undefined): boolean {
+  const node = handler && unwrap(handler);
+  if (!node || !(ts.isArrowFunction(node) || ts.isFunctionExpression(node))) return false;
+  const [parameter] = node.parameters;
+  return rethrows(parameter && nameOf(parameter), node.body);
+}
+
+/**
+ * Whether a failure of this node goes on to the caller of the function `around` it.
+ * A promise has to be awaited or returned for that, but a `throw` does not.
+ */
+function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string, isThrown = false): boolean {
+  let used = isThrown;
   for (let node = call; idOf(node) !== around; node = node.parent) {
     const { parent } = node;
     if (!parent) return false;
     if (ts.isAwaitExpression(parent) || ts.isReturnStatement(parent)) used = true;
     if (ts.isArrowFunction(parent) && parent.body === node && !ts.isBlock(node)) used = true;
-    if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) return false;
+    if (ts.isTryStatement(parent) && parent.tryBlock === node && parent.catchClause) {
+      const { variableDeclaration, block } = parent.catchClause;
+      if (!rethrows(variableDeclaration?.name, block)) return false;
+    }
     if (ts.isCallExpression(parent)) {
       const name = calleeName(parent);
       // `load().catch(…)` or `load().then(use, handle)`, or given to a function that may handle it
-      if (name === 'catch' || (name === 'then' && parent.arguments.length > 1)) return false;
+      if (parent.expression === node && ts.isPropertyAccessExpression(node)) {
+        const handler = name === 'catch' ? parent.arguments[0] : name === 'then' ? parent.arguments[1] : undefined;
+        if ((name === 'catch' || handler) && !handlerRethrows(handler)) return false;
+      }
       if (parent.expression !== node && !PASSES_ON.has(name ?? '')) return false;
     }
   }
@@ -327,11 +364,13 @@ export function analyzeProject(directory: string): Overview {
   const functions = new Map<string, {
     entry: Mutable<FunctionEntry>;
     callees: Set<string>;
-    /** Tags of the errors it throws, rather than returns. */
-    rejects: ReadonlySet<string>;
+    /** Whether it returns a promise. If not, its errors are thrown by the call itself. */
+    isAsync: boolean;
+    /** Tags of the errors it throws, rather than returns: the declared ones, and any others that leave it. */
+    rejects: Set<string>;
     /** The callees whose thrown errors leave this function. */
     unguarded: Set<string>;
-    /** Tags of the promises started earlier that fail in this function and leave it. */
+    /** Tags of the errors that leave it from a `throw`, or from a promise it started earlier. */
     passed: Set<string>;
     /** Tags of the errors it creates. */
     creates: Set<string>;
@@ -399,6 +438,7 @@ export function analyzeProject(directory: string): Overview {
       functions.set(id, {
         entry: { name: qualifiedName(node), ...locate(node), exported: isExported(node), errors: unique(tags).sort(), calls: [] },
         callees: new Set(),
+        isAsync: signatures.some((s) => returnsPromise(s.getReturnType())),
         rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
         unguarded: new Set(),
         passed: new Set(),
@@ -450,6 +490,10 @@ export function analyzeProject(directory: string): Overview {
       if (thrown && ts.isNewExpression(thrown) && !provesUnreachable(node)) {
         rawThrows.push({ type: thrown.expression.getText(), ...placeOf(node) });
       }
+      const around = functionAround(node);
+      if (thrown && around && escapes(node, around, idOf, true)) {
+        for (const tag of errorTags(checker, checker.getTypeAtLocation(thrown))) functions.get(around)?.passed.add(tag);
+      }
     } else if (isReference(node) && isAwaitedOrReturned(node)) {
       const around = functionAround(node);
       const tags = around && escapes(node, around, idOf) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
@@ -492,7 +536,7 @@ export function analyzeProject(directory: string): Overview {
     const caller = around && around !== id ? functions.get(around) : undefined;
     if (!id || !around || !caller) return;
     caller.callees.add(id);
-    if (escapes(call, around, idOf)) caller.unguarded.add(id);
+    if (escapes(call, around, idOf, target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
   }
 
   function visitCreations(node: TS.Node, checker: Checker): void {
@@ -606,18 +650,41 @@ export function analyzeProject(directory: string): Overview {
   for (const { tag, place } of literals) errors.get(tag)?.handledAt.push(place);
   const isHandledIn = (error: ErrorEntry, name: string): boolean => error.handledAt.some((place) => place.in === name);
 
-  for (const { entry, callees, unguarded, passed, creates, gives } of functions.values()) {
+  const handledTags = new Map<string, Set<string>>();
+  for (const error of errors.values()) {
+    for (const { in: name } of error.handledAt) {
+      if (name) handledTags.set(name, (handledTags.get(name) ?? new Set()).add(error.tag));
+    }
+  }
+  /** Tags of the errors that leave a function as a thrown one, without it declaring them. */
+  const leaks = new Map([...functions.keys()].map((id) => [id, new Set<string>()]));
+  // A function throws what the ones it calls throw, so go on until nothing is added
+  for (let changed = true; changed;) {
+    changed = false;
+    for (const [id, { entry, unguarded, passed, rejects }] of functions) {
+      for (const tag of [...passed, ...[...unguarded].flatMap((callee) => [...(functions.get(callee)?.rejects ?? [])])]) {
+        if (tag === ANY_ERROR || rejects.has(tag) || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
+        if (handledTags.get(entry.name)?.has(tag)) continue;
+        rejects.add(tag);
+        leaks.get(id)?.add(tag);
+        changed = true;
+      }
+    }
+  }
+  const failuresOf = (id: string): string[] => unique([...(functions.get(id)?.entry.errors ?? []), ...(leaks.get(id) ?? [])]);
+
+  for (const [id, { entry, callees, creates, gives }] of functions) {
     const sent = new Set(gives.filter(({ to }) => sends(to)).flatMap(({ tags }) => tags));
-    const passing = new Set([...passed, ...[...unguarded].flatMap((id) => [...(functions.get(id)?.rejects ?? [])])]);
-    const failing = [...callees].flatMap((id) => functions.get(id)?.entry ?? []).filter((callee) => callee.errors.length > 0);
-    entry.calls = unique(failing.map((callee) => callee.name));
-    for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors), ...creates])) {
+    const failing = [...callees].filter((callee) => failuresOf(callee).length > 0);
+    const received = new Set(failing.flatMap(failuresOf));
+    entry.calls = unique(failing.flatMap((callee) => functions.get(callee)?.entry.name ?? []));
+    for (const tag of unique([...entry.errors, ...received, ...creates])) {
       if (tag === ANY_ERROR || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
       const error = errorEntry(tag);
       // What is left after `if (isErrorTag(…)) return` is not in the type of a caught error
       if (sent.has(tag) || (sent.has(ANY_ERROR) && !isHandledIn(error, entry.name))) error.sentBy.push(entry.name);
-      else if (isHandledIn(error, entry.name) || !failing.some((callee) => callee.errors.includes(tag))) continue;
-      else (passing.has(tag) ? error.undeclaredBy : error.endsIn).push(entry.name);
+      else if (leaks.get(id)?.has(tag)) error.undeclaredBy.push(entry.name);
+      else if (!isHandledIn(error, entry.name) && received.has(tag)) error.endsIn.push(entry.name);
     }
   }
 

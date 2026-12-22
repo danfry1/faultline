@@ -155,7 +155,11 @@ async function getUser(id: string): Promise<User> {
 }
 ```
 
-**Turn on the lint rules** in [Oxlint](https://oxc.rs) ([ESLint works too](https://github.com/danfry1/faultline/blob/main/docs/linting.md#eslint)):
+**Turn on the lint rules** in [Oxlint](https://oxc.rs) ([ESLint works too](https://github.com/danfry1/faultline/blob/main/docs/linting.md#eslint)). They read types with TypeScript 7:
+
+```bash
+npm install -D oxlint typescript@7
+```
 
 ```js
 // oxlint.config.ts
