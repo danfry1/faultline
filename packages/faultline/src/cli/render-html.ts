@@ -32,7 +32,7 @@ main { overflow: auto; padding: 24px 28px 60px; }
 .box { display: block; position: relative; min-width: 150px; max-width: 280px; padding: 8px 12px; background: var(--panel);
   border: 1px solid var(--line); border-radius: 8px; font: 13px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
 .box small { display: block; color: var(--muted); font: 12px/1.5 system-ui, sans-serif; }
-.box.creates { border-color: var(--red); } .box.handles { border-color: var(--accent); }
+.box.creates { border-color: var(--red); } .box.handles, .box.sends { border-color: var(--accent); }
 .box.ends, .box.undeclared { border: 1px dashed var(--amber); }
 ul { list-style: none; padding: 0; } li { padding: 3px 0; overflow-wrap: anywhere; } li > a, code { font: 13px ui-monospace, monospace; }
 table { border-collapse: collapse; } td { padding: 4px 24px 4px 0; font: 13px ui-monospace, monospace; }
@@ -74,7 +74,7 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
     for (const place of error.createdAt) add(place.in ?? place.file, 'creates', at(place));
     for (const fn of functions) if (fn.errors.includes(error.tag)) add(fn.name, '', at(fn));
     for (const place of error.handledAt) add(place.in ?? place.file, 'handles', at(place));
-    for (const [role, names] of [['undeclared', error.undeclaredBy], ['ends', error.endsIn]] as const) {
+    for (const [role, names] of [['sends', error.sentBy], ['undeclared', error.undeclaredBy], ['ends', error.endsIn]] as const) {
       for (const name of names) {
         const fn = functionNamed.get(name);
         if (fn) add(name, role, at(fn));
@@ -103,7 +103,7 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
     const boxes = new Map<string, HTMLElement>();
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('aria-hidden', 'true');
-    const label: Record<string, string> = { creates: 'creates it', handles: 'handles it', ends: 'does not pass it on', undeclared: 'lets it through undeclared', '': 'passes it on' };
+    const label: Record<string, string> = { creates: 'creates it', handles: 'handles it', sends: 'sends it to clients', ends: 'does not pass it on', undeclared: 'lets it through undeclared', '': 'passes it on' };
     const element = h('div', { class: 'flow' }, svg, ...columns.map((column) =>
       h('div', { class: 'column' }, ...column.map((step) => {
         const attributes = { class: `box ${step.role}`, ...(step.target ? { href: `#functions/${encodeURIComponent(step.target)}` } : {}) };

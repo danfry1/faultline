@@ -27,7 +27,9 @@ export interface ErrorEntry {
   readonly createdAt: readonly Place[];
   /** Where the code names this error to deal with it. */
   readonly handledAt: readonly Place[];
-  /** Functions that call something that fails with this error, and neither name it nor fail with it. */
+  /** Functions that send it to clients, with `toErrorResponse` or `toProblemDetails`. */
+  readonly sentBy: readonly string[];
+  /** Functions that call something that fails with this error, and neither name it, send it nor fail with it. */
   readonly endsIn: readonly string[];
   /** Functions that let it pass through as a thrown error, without declaring it. */
   readonly undeclaredBy: readonly string[];
@@ -61,6 +63,7 @@ export interface Problem extends Location {
     | 'duplicate-tag'
     | 'duplicate-code'
     | 'unused-error'
+    | 'sent-without-status'
     | 'boundary-missing-case'
     | 'boundary-unknown-source'
     | 'boundary-unknown-target';
@@ -102,9 +105,30 @@ function errorTags(checker: Checker, type: Type): string[] {
     if (!tag) return [];
     const tagType = checker.getTypeOfSymbol(tag);
     const literals = membersOf(tagType).flatMap((t) => (t.isStringLiteralType() ? [t.value] : []));
+    if (literals.includes('System.Combined')) return [...literals, ...combinedTags(checker, member)];
     // A plain AppError can have any tag
     return literals.length > 0 ? literals : (tagType.flags & ts.TypeFlags.String) !== 0 ? [ANY_ERROR] : [];
   });
+}
+
+/** The tags of the errors inside a combined one, which has them in `data.errors[number].error`. */
+function combinedTags(checker: Checker, combined: Type): string[] {
+  const read = (type: Type | undefined, name: string): Type | undefined => {
+    const symbol = type?.getProperty(name);
+    return symbol && checker.getTypeOfSymbol(symbol);
+  };
+  const list = read(read(combined, 'data'), 'errors');
+  const [entry] = list?.isTypeReference() ? checker.getTypeArguments(list) : [];
+  const error = read(entry, 'error');
+  return error ? errorTags(checker, error) : [];
+}
+
+/** The tags of the errors that a value may be, with `ANY_ERROR` for a caught one. Empty if it is not an error. */
+function valueTags(checker: Checker, type: Type): string[] {
+  const isUntyped = (type.flags & (ts.TypeFlags.Unknown | ts.TypeFlags.Any)) !== 0;
+  if (isUntyped) return [ANY_ERROR];
+  const tags = errorTags(checker, type);
+  return tags.length === 0 && type.getProperty('stack') ? [ANY_ERROR] : tags;
 }
 
 /** The tags of a factory, a group, or a list of either. */
@@ -172,6 +196,9 @@ const calleeName = (node: TS.Node): string | undefined =>
         : undefined;
 
 const DEFINITIONS = new Set(['defineError', 'defineErrors', 'defineBoundary']);
+
+/** Functions of faultline that turn an error into what a client gets. */
+const SENDS = new Set(['toErrorResponse', 'toProblemDetails']);
 
 const nameText = (name: TS.Node | undefined): string | undefined =>
   name && (ts.isIdentifier(name) || isText(name) || ts.isPrivateIdentifier(name)) ? name.text : undefined;
@@ -306,6 +333,10 @@ export function analyzeProject(directory: string): Overview {
     unguarded: Set<string>;
     /** Tags of the promises started earlier that fail in this function and leave it. */
     passed: Set<string>;
+    /** Tags of the errors it creates. */
+    creates: Set<string>;
+    /** The errors it gives to a function that may send them to clients, or to faultline to do so. */
+    gives: { to: string | 'client'; tags: readonly string[] }[];
   }>();
   const boundaries: BoundaryEntry[] = [];
   const rawThrows: RawThrow[] = [];
@@ -324,7 +355,7 @@ export function analyzeProject(directory: string): Overview {
   const errorEntry = (tag: string): Mutable<ErrorEntry> => {
     let entry = errors.get(tag);
     if (!entry) {
-      entry = { tag, visible: false, exposed: [], createdAt: [], handledAt: [], endsIn: [], undeclaredBy: [] };
+      entry = { tag, visible: false, exposed: [], createdAt: [], handledAt: [], sentBy: [], endsIn: [], undeclaredBy: [] };
       errors.set(tag, entry);
     }
     return entry;
@@ -371,6 +402,8 @@ export function analyzeProject(directory: string): Overview {
         rejects: new Set(signatures.flatMap((s) => rejectionTags(checker, s.getReturnType()))),
         unguarded: new Set(),
         passed: new Set(),
+        creates: new Set(),
+        gives: [],
       });
     }
     return undefined;
@@ -392,9 +425,10 @@ export function analyzeProject(directory: string): Overview {
     if (ts.isCallExpression(node)) {
       const output = outputType(checker, checker.getTypeAtLocation(node.expression));
       if (output) {
-        for (const tag of errorTags(checker, output)) errorEntry(tag).createdAt.push(placeOf(node));
+        addCreation(node, output, checker);
       } else {
         addCall(node, node.expression, checker);
+        addGiven(node, checker);
         // `ids.map(load)` calls `load` too
         const [callback] = node.arguments;
         if (callback && callee && PASSES_ON.has(callee) && isReference(callback)) addCall(node, callback, checker);
@@ -428,6 +462,29 @@ export function analyzeProject(directory: string): Overview {
     return undefined;
   });
 
+  function addCreation(call: TS.CallExpression, output: Type, checker: Checker): void {
+    const around = functions.get(functionAround(call) ?? '');
+    for (const tag of errorTags(checker, output)) {
+      errorEntry(tag).createdAt.push(placeOf(call));
+      around?.creates.add(tag);
+    }
+  }
+
+  /** Records the errors that are arguments of `call`, as in `toErrorResponse(error)` or `respond(error)`. */
+  function addGiven(call: TS.CallExpression, checker: Checker): void {
+    const around = functions.get(functionAround(call) ?? '');
+    const to = SENDS.has(calleeName(call) ?? '') ? 'client' : resolveFunction(call.expression, checker);
+    if (!around || !to) return;
+    const tags = call.arguments.flatMap((argument) => valueTags(checker, checker.getTypeAtLocation(argument)));
+    if (tags.length > 0) around.gives.push({ to, tags });
+  }
+
+  /** Whether an error given to this function goes to clients. */
+  function sends(id: string, seen: readonly string[] = []): boolean {
+    if (id === 'client') return true;
+    return !seen.includes(id) && (functions.get(id)?.gives.some(({ to }) => sends(to, [...seen, id])) ?? false);
+  }
+
   /** Records that the function around `call` calls `target`. */
   function addCall(call: TS.CallExpression, target: TS.Expression, checker: Checker): void {
     const id = resolveFunction(target, checker);
@@ -441,7 +498,7 @@ export function analyzeProject(directory: string): Overview {
   function visitCreations(node: TS.Node, checker: Checker): void {
     if (ts.isCallExpression(node)) {
       const output = outputType(checker, checker.getTypeAtLocation(node.expression));
-      if (output) for (const tag of errorTags(checker, output)) errorEntry(tag).createdAt.push(placeOf(node));
+      if (output) addCreation(node, output, checker);
     }
     node.forEachChild((child) => visitCreations(child, checker));
   }
@@ -542,23 +599,26 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
-  for (const { entry, callees, unguarded, passed } of functions.values()) {
+  // Before the handlers, which are kept only for tags that are known to be errors
+  for (const { entry } of functions.values()) {
+    for (const tag of entry.errors) if (tag !== ANY_ERROR) errorEntry(tag);
+  }
+  for (const { tag, place } of literals) errors.get(tag)?.handledAt.push(place);
+  const isHandledIn = (error: ErrorEntry, name: string): boolean => error.handledAt.some((place) => place.in === name);
+
+  for (const { entry, callees, unguarded, passed, creates, gives } of functions.values()) {
+    const sent = new Set(gives.filter(({ to }) => sends(to)).flatMap(({ tags }) => tags));
     const passing = new Set([...passed, ...[...unguarded].flatMap((id) => [...(functions.get(id)?.rejects ?? [])])]);
     const failing = [...callees].flatMap((id) => functions.get(id)?.entry ?? []).filter((callee) => callee.errors.length > 0);
     entry.calls = unique(failing.map((callee) => callee.name));
-    for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors)])) {
-      if (tag === ANY_ERROR) continue;
+    for (const tag of unique([...entry.errors, ...failing.flatMap((callee) => callee.errors), ...creates])) {
+      if (tag === ANY_ERROR || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
       const error = errorEntry(tag);
-      if (!entry.errors.includes(tag) && !entry.errors.includes(ANY_ERROR)) {
-        (passing.has(tag) ? error.undeclaredBy : error.endsIn).push(entry.name);
-      }
+      // What is left after `if (isErrorTag(…)) return` is not in the type of a caught error
+      if (sent.has(tag) || (sent.has(ANY_ERROR) && !isHandledIn(error, entry.name))) error.sentBy.push(entry.name);
+      else if (isHandledIn(error, entry.name) || !failing.some((callee) => callee.errors.includes(tag))) continue;
+      else (passing.has(tag) ? error.undeclaredBy : error.endsIn).push(entry.name);
     }
-  }
-  for (const { tag, place } of literals) errors.get(tag)?.handledAt.push(place);
-  for (const error of errors.values()) {
-    const isHandledIn = (name: string): boolean => error.handledAt.some((place) => place.in === name);
-    error.endsIn = error.endsIn.filter((name) => !isHandledIn(name));
-    error.undeclaredBy = error.undeclaredBy.filter((name) => !isHandledIn(name));
   }
 
   const defined = [...errors.values()].filter((error) => error.definedAt);
@@ -568,6 +628,10 @@ export function analyzeProject(directory: string): Overview {
     const other = defined.find((candidate) => candidate.code === code);
     if (code && other !== error) {
       problems.push({ severity: 'warning', code: 'duplicate-code', message: `${tag} has the same code as ${other?.tag}: ${code}.`, ...definedAt });
+    }
+    const [sender] = error.sentBy;
+    if (sender && error.status === undefined) {
+      problems.push({ severity: 'warning', code: 'sent-without-status', message: `${tag} has no status, so clients of ${sender} get a bare 500.`, ...definedAt });
     }
     if (error.createdAt.length === 0) {
       problems.push({ severity: 'warning', code: 'unused-error', message: `${tag} is defined but never created.`, ...definedAt });

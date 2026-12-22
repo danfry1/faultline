@@ -43,6 +43,7 @@ function rowsOf(error: ErrorEntry, functions: readonly FunctionEntry[]): Row[] {
     ['created', unique(error.createdAt.map(showPlace))],
     ['reaches', reached],
     ['handled', unique(error.handledAt.map(showPlace))],
+    ['sent by', error.sentBy],
     ['undeclared', error.undeclaredBy],
     ['ends in', error.endsIn],
   ];
@@ -57,7 +58,7 @@ function renderRow([label, items]: Row, dim: Style): string[] {
 }
 
 /** Where errors end up, as opposed to the path that one takes there. */
-const DESTINATIONS = new Set(['handled', 'undeclared', 'ends in']);
+const DESTINATIONS = new Set(['handled', 'sent by', 'undeclared', 'ends in']);
 
 /** The errors of a namespace. Destinations that all of them have are shown once. */
 function renderErrors(errors: readonly ErrorEntry[], functions: readonly FunctionEntry[], bold: Style, dim: Style): string[] {

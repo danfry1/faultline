@@ -92,10 +92,10 @@ Booking errors.ts
     created     openStore.hold (store.ts:29)
     reaches     openStore.reserve, book, createBooking
     handled     submit (client.ts:24)
-    ends in     serve
+    sent by     serve
 ```
 
-It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that let a thrown error through without saying so: wrap them in `throws`. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
+It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that let a thrown error through without saying so: wrap them in `throws`. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
 
 In a project that does not use faultline yet, it lists every `throw new …` by class and file, as a place to start.
 
