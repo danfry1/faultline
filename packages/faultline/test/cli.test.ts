@@ -157,7 +157,8 @@ describe('faultline', () => {
   });
 
   test('finds errors that a route can send and its API docs leave out', () => {
-    const { problems } = overview(fixture('docs-app'));
+    const { problems, functions } = overview(fixture('docs-app'));
+    expect(functions.map(({ name }) => name)).toContain('POST /named/:id');
     // Nothing in `quiet.ts` is wrong, or certain to be
     expect(problems.map(({ file, line, code, message }) => `${file}:${line} ${code} ${message}`)).toEqual([
       'reported.ts:10 undocumented-error User.Banned can be sent by GET /inline/:id, but its API docs do not list it.',

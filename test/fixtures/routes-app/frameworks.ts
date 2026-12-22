@@ -48,6 +48,6 @@ export declare const fastify: () => Fastify;
 interface RouteConfig { method: string; path: string; responses: object }
 export declare const createRoute: <R extends RouteConfig>(route: R) => R;
 export declare class OpenAPIHono extends Hono {
-  openapi(route: RouteConfig, handler: HonoHandler): this;
+  openapi(route: RouteConfig, handler: HonoHandler, hook?: (result: { success: boolean }) => void): this;
 }
 export declare const describeRoute: (docs: { responses: object }) => HonoHandler;

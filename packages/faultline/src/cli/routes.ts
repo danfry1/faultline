@@ -84,7 +84,7 @@ export function readAppCall(call: TS.CallExpression, checker: Checker): AppCall 
     const [route] = objectsIn(first, checker);
     const path = pathText(property(route, 'path'))?.replace(/\{(\w+)\}/g, ':$1');
     return framework === 'hono' && path && second
-      ? { framework, app, does: 'route', method: methodText(property(route, 'method')), path, given: args.slice(1) }
+      ? { framework, app, does: 'route', method: methodText(property(route, 'method')), path, given: [second] }
       : undefined;
   }
   if (name === 'route') {

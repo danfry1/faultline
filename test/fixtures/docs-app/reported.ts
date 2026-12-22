@@ -11,7 +11,7 @@ app.get('/inline/:id', describeRoute({ responses: { 200: {}, ...errorResponses(U
 
 // Under a name, with a status that is written by hand
 const named = createRoute({ method: 'post', path: '/named/{id}', responses: { 404: {}, ...errorResponses(FormErrors) } });
-app.openapi(named, async (c) => c.json(await load('0')));
+app.openapi(named, async (c) => c.json(await load('0')), () => {});
 
 // By method and path
 app.delete('/listed/:id', async (c) => c.json(await load('0')));

@@ -112,3 +112,13 @@ test('describes combined errors for every status they can have', () => {
   }
   expect(JSON.stringify(errorResponses([Field, Gone]))).not.toContain('Combined');
 });
+
+test('fits the types that OpenAPI packages share', () => {
+  // As in `openapi-types`, which has a type for arrays and one for everything else
+  interface Base { title?: string; description?: string; enum?: unknown[]; properties?: Record<string, Schema>; required?: string[]; minItems?: number; anyOf?: Schema[] }
+  type Schema = (Base & { type: 'array'; items: Schema }) | (Base & { type?: 'boolean' | 'object' | 'number' | 'string' | 'integer' });
+  interface Responses { [code: string]: { description: string; content?: Record<string, { schema?: Schema }> } }
+
+  const operation: { responses: Responses } = { responses: { 200: { description: 'OK' }, ...errorResponses(Errors) } };
+  expect(Object.keys(operation.responses)).toContain('409');
+});
