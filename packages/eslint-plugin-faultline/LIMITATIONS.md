@@ -2,6 +2,10 @@
 
 The `eslint-plugin-faultline` rules use type-aware analysis. Some patterns are inherently difficult or impossible to analyze statically. This document captures what the rules currently miss, so adopters know where to apply manual review.
 
+## `no-unused-result`
+
+Only statements are checked. A Result returned from a callback whose return value is ignored, such as `orders.forEach((order) => save(order))`, or assigned to a variable that is never read, is not reported.
+
 ## `uncovered-catch`
 
 ### Design constraint: requires declared error return types
@@ -24,10 +28,10 @@ function getUser(id: string) {
 }
 
 // After — uncovered-catch fires at every unhandled call site
-function getUser(id: string): TypedPromise<{ id: string }, Infer<typeof UserErrors.NotFound>> {
+const getUser: (id: string) => TypedPromise<{ id: string }, Infer<typeof UserErrors.NotFound>> = async (id) => {
   if (!id) throw UserErrors.NotFound({ userId: id });
   return { id };
-}
+};
 ```
 
 ### Getter access is not a CallExpression

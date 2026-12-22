@@ -1,0 +1,114 @@
+import { expect, test } from 'bun:test';
+import ts from 'typescript';
+import * as faultline from '../src/index';
+
+const root = new URL('../../../', import.meta.url).pathname;
+const readme = await Bun.file(`${root}README.md`).text();
+
+// npm shows packages/faultline/README.md and GitHub shows the root one
+test('the published README is the same as the repository README', async () => {
+  const published = await Bun.file(`${root}packages/faultline/README.md`).text();
+  // Copy the root README over the package one to fix
+  expect(published === readme).toBe(true);
+});
+
+/** What the snippets take for granted. A snippet that declares one of these itself shadows it. */
+const PRELUDE = `
+interface User { id: string; name: string; email: string }
+interface Cart { total: number }
+interface Charge { amount: number }
+const UserErrors = defineErrors('User', {
+  NotFound: { status: 404, message: (data: { userId: string }) => data.userId },
+  InvalidEmail: { status: 400, message: (data: { email: string; reason: string }) => data.email },
+  Unauthorized: { status: 401 },
+});
+const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 } });
+const CartErrors = defineErrors('Cart', { NotFound: { status: 404 }, Empty: { status: 400 } });
+const HttpErrors = defineErrors('Http', { NotFound: { status: 404 } });
+type UserError = Infer<typeof UserErrors>;
+declare const db: {
+  get(id: string): User | undefined;
+  users: {
+    find(id: string): Promise<User | undefined>;
+    findUnique(query: { where: { id: string } }): Promise<User | null>;
+    create(user: { email: string }): Promise<User>;
+  };
+};
+declare function getUser(id: string | Request): Result<User, Infer<typeof UserErrors.NotFound>>;
+declare function findUser(id: string): Promise<Result<User, Infer<typeof UserErrors.NotFound>>>;
+declare function loadCart(id: string): Promise<Result<Cart, Infer<typeof CartErrors.NotFound>>>;
+declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors.Declined>>>;
+declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
+declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
+declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;
+declare function isUniqueViolation(thrown: unknown): boolean;
+declare function respondWith(error: AppError): void;
+declare function logUnmappedError(error: AppError): void;
+declare const logger: { error(entry: unknown): void };
+declare const input: { name: string; email: string; age: string };
+declare const id: string, userId: string, cartId: string, newEmail: string, email: string, raw: string;
+declare const error: Infer<typeof UserErrors.NotFound>;
+declare const domainError: UserError;
+declare const result: Result<User, Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.InvalidEmail>>;
+declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>;
+`;
+
+const TYPES = ['AppError', 'Boundary', 'Infer', 'Result'];
+const HEADER = `import { ${Object.keys(faultline).join(', ')} } from 'faultline';
+import type { ${TYPES.join(', ')} } from 'faultline';`;
+
+const snippets = [...readme.matchAll(/^```ts\n([\s\S]*?)^```/gm)].map((match) => ({
+  line: readme.slice(0, match.index).split('\n').length + 1,
+  code: match[1]!,
+}));
+
+test('every TypeScript snippet in the README compiles', () => {
+  const files = new Map<string, string>();
+  const unknownImports: string[] = [];
+
+  for (const { line, code } of snippets) {
+    const body = code
+      .replace(/^import (?:type )?\{([^}]*)\} from 'faultline';$/gm, (_, names: string) => {
+        for (const name of names.split(',').map((n) => n.replace(/\btype\b/, '').trim()).filter(Boolean)) {
+          if (!(name in faultline) && !TYPES.includes(name)) unknownImports.push(`${name} (line ${line})`);
+        }
+        return '';
+      })
+      // One snippet starts at the catch block of the snippet before it
+      .replace(/^catch \(/, 'try {} catch (');
+    files.set(`${root}README-${line}.ts`, `${HEADER}${PRELUDE}export async function snippet() {\n${body}\n}`);
+  }
+
+  const options: ts.CompilerOptions = {
+    strict: true,
+    noEmit: true,
+    skipLibCheck: true,
+    target: ts.ScriptTarget.ES2022,
+    module: ts.ModuleKind.ESNext,
+    moduleResolution: ts.ModuleResolutionKind.Bundler,
+    lib: ['lib.es2022.d.ts', 'lib.dom.d.ts'],
+    types: [],
+    paths: { faultline: [`${root}packages/faultline/src/index.ts`] },
+  };
+  const host = ts.createCompilerHost(options);
+  const { getSourceFile, fileExists, readFile } = host;
+  host.fileExists = (name) => files.has(name) || fileExists(name);
+  host.readFile = (name) => files.get(name) ?? readFile(name);
+  host.getSourceFile = (name, target) => {
+    const text = files.get(name);
+    return text === undefined ? getSourceFile(name, target) : ts.createSourceFile(name, text, target);
+  };
+
+  const problems = ts
+    .getPreEmitDiagnostics(ts.createProgram([...files.keys()], options, host))
+    .map((d) => {
+      const offset = `${HEADER}${PRELUDE}`.split('\n').length;
+      const at = d.file ? d.file.getLineAndCharacterOfPosition(d.start ?? 0).line - offset : 0;
+      const start = Number(d.file?.fileName.match(/README-(\d+)/)?.[1] ?? 0);
+      return `README.md:${start + at}: ${ts.flattenDiagnosticMessageText(d.messageText, '\n').split('\n')[0]}`;
+    });
+
+  expect(snippets.length).toBeGreaterThan(15);
+  expect(unknownImports).toEqual([]);
+  expect(problems).toEqual([]);
+}, 30_000);

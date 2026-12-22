@@ -1,7 +1,6 @@
 import type { AppError } from './error';
-import { isAppError, ERROR_FACTORY_META, getGroupMeta, getFactoryMeta } from './error';
-import { fromUnknown } from './from-unknown';
-import { SystemErrors } from './system-errors';
+import { isAppError, getGroupMeta, getFactoryMeta } from './error';
+import { wrapAsUnexpected } from './from-unknown';
 import type { Infer } from './define-error';
 import { ErrorOutput } from './define-error';
 import type { UnexpectedError } from './system-errors';
@@ -14,7 +13,9 @@ import type { UnexpectedError } from './system-errors';
  *
  * Usage:
  * ```ts
- * async function getUser(id: string): TypedPromise<User, Infer<typeof UserErrors.NotFound>> {
+ * // TypeScript only allows `Promise` as an async function's return type (TS1064),
+ * // so annotate the variable instead, or use `typedAsync`.
+ * const getUser: (id: string) => TypedPromise<User, Infer<typeof UserErrors.NotFound>> = async (id) => {
  *   const user = await db.find(id)
  *   if (!user) throw UserErrors.NotFound({ userId: id })
  *   return user
@@ -22,9 +23,8 @@ import type { UnexpectedError } from './system-errors';
  *
  * getUser('123').catch((e) => {
  *   // e is `Infer<typeof UserErrors.NotFound> | Error` — not `any`
- *   if (isAppError(e)) {
- *     e._tag   // autocomplete: 'User.NotFound'
- *     e.data   // typed: { userId: string }
+ *   if (isErrorTag(e, UserErrors.NotFound)) {
+ *     e.data.userId   // string
  *   }
  * })
  * ```
@@ -125,22 +125,13 @@ export function narrowError<S extends ErrorSource>(
     return thrown as InferErrors<S>;
   }
 
-  if (isAppError(thrown)) {
-    return SystemErrors.Unexpected({
-      name: thrown.name,
-      message: thrown.message,
-    // withCause returns AppError<Tag,Code,Data>, narrowing to UnexpectedError is safe since we created it via SystemErrors.Unexpected
-    }).withCause(thrown) as unknown as UnexpectedError;
-  }
-
-  // fromUnknown returns AppError, narrowing to UnexpectedError is safe since fromUnknown wraps via SystemErrors.Unexpected
-  return fromUnknown(thrown) as unknown as UnexpectedError;
+  return wrapAsUnexpected(thrown);
 }
 
 /**
  * Type guard: narrows an unknown value to a specific error type.
  *
- * Two forms:
+ * Three forms:
  *
  * **With a factory** (recommended) — gives you full data typing:
  * ```ts
@@ -148,6 +139,8 @@ export function narrowError<S extends ErrorSource>(
  *   e.data.userId  // fully typed as { userId: string }
  * }
  * ```
+ *
+ * **With a group** — matches any of its errors: `isErrorTag(e, UserErrors)`.
  *
  * Also accepts a string tag (data remains `unknown`):
  * ```ts
@@ -174,17 +167,7 @@ export function isErrorTag(
     return value._tag === tagOrFactory;
   }
 
-  // It's a factory — extract the tag from factory metadata
-  // Symbol property access: tagOrFactory confirmed as non-string object, cast to access symbol-keyed property
-  const meta = (tagOrFactory as Record<PropertyKey, unknown>)[
-    ERROR_FACTORY_META
-  ] as { tag?: string } | undefined;
-
-  if (meta?.tag) {
-    return value._tag === meta.tag;
-  }
-
-  return false;
+  return getTagsForSource(tagOrFactory).has(value._tag);
 }
 
 /**
@@ -195,7 +178,7 @@ export function isErrorTag(
  * includes the error information for `.catch()` and `.then()`.
  *
  * ```ts
- * const getUser = typedAsync<User, Infer<typeof UserErrors.NotFound>>(
+ * const getUser = typedAsync<User, Infer<typeof UserErrors.NotFound>>()(
  *   async (id: string) => {
  *     const user = await db.find(id)
  *     if (!user) throw UserErrors.NotFound({ userId: id })

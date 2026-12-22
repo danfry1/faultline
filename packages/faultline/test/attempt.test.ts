@@ -1,101 +1,106 @@
 import { describe, expect, test } from 'bun:test';
+import { attempt, attemptAsync, defineErrors, type AppError, type Result } from '../src/index';
 
-import { attempt, attemptAsync, defineErrors, isErr, isOk } from '../src/index';
+const Errors = defineErrors('Network', { Down: { status: 503 } });
 
-const NetworkErrors = defineErrors('Network', {
-  Down: { status: 503 },
-});
+const errorOf = <E extends AppError>(result: Result<unknown, E>): E => {
+  if (result._type !== 'err') throw new Error('expected err');
+  return result.error;
+};
+const never = () => new Promise<never>(() => {});
 
-describe('attempt (sync)', () => {
-  test('returns ok for a non-throwing function', () => {
-    const result = attempt(() => 42);
-    expect(isOk(result)).toBe(true);
-    if (isOk(result)) expect(result.value).toBe(42);
+describe('attempt', () => {
+  test('wraps the value or the throw', () => {
+    expect(attempt(() => 42)).toMatchObject({ _type: 'ok', value: 42 });
+    const cause = new Error('boom');
+    expect(errorOf(attempt(() => { throw cause; }))).toMatchObject({ _tag: 'System.Unexpected', message: 'boom', cause });
   });
 
-  test('custom mapUnknown routes to a domain error', () => {
-    const result = attempt(
-      () => {
-        throw new Error('boom');
-      },
-      { mapUnknown: () => NetworkErrors.Down() },
-    );
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.error._tag).toBe('Network.Down');
-      expect(result.error.status).toBe(503);
-    }
+  test('mapUnknown can decline what it does not recognize', () => {
+    const run = (thrown: unknown) =>
+      errorOf(attempt(() => { throw thrown; }, { mapUnknown: (t) => (t === 'down' ? Errors.Down() : undefined) }));
+
+    expect(run('down')).toMatchObject({ _tag: 'Network.Down', cause: 'down' });
+    expect(run('other')).toMatchObject({ _tag: 'System.Unexpected', cause: 'other' });
   });
 });
 
-describe('attemptAsync (async)', () => {
-  test('returns ok for a resolving function', async () => {
-    const result = await attemptAsync(async () => 'value').run();
-    expect(isOk(result)).toBe(true);
-    if (isOk(result)) expect(result.value).toBe('value');
+describe('attemptAsync', () => {
+  test('wraps the value, a rejection, and a synchronous throw', async () => {
+    expect(await attemptAsync(async () => 'value')).toMatchObject({ _type: 'ok', value: 'value' });
+    expect(errorOf(await attemptAsync(() => Promise.reject(new Error('reset'))))._tag).toBe('System.Unexpected');
+    expect(errorOf(await attemptAsync(() => { throw new Error('sync'); })).message).toBe('sync');
+    expect(errorOf(await attemptAsync(() => Promise.reject(new Error('reset')), { mapUnknown: Errors.Down }))._tag).toBe('Network.Down');
   });
 
-  test('custom mapUnknown routes rejections to a domain error', async () => {
-    const result = await attemptAsync(
-      async () => {
-        throw new Error('socket reset');
-      },
-      { mapUnknown: () => NetworkErrors.Down() },
-    ).run();
-
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error._tag).toBe('Network.Down');
+  test('runs immediately, once', async () => {
+    let runs = 0;
+    const pending = attemptAsync(async () => { runs++; });
+    expect(runs).toBe(1);
+    await pending;
+    expect(runs).toBe(1);
   });
 
-  test('default mapAbort produces System.Cancelled with the abort reason', async () => {
+  test('hands the signal to the work', async () => {
+    const { signal } = new AbortController();
+    expect(await attemptAsync(async (s) => s === signal, { signal })).toMatchObject({ value: true });
+  });
+});
+
+describe('aborting attemptAsync', () => {
+  test('stops waiting, with the reason as the cause', async () => {
     const controller = new AbortController();
-    const task = attemptAsync(async (signal) => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      if (signal?.aborted) throw signal.reason;
-      return 'never';
-    });
-
-    const promise = task.run({ signal: controller.signal });
+    const pending = attemptAsync(never, { signal: controller.signal });
     controller.abort('user navigated away');
-    const result = await promise;
-
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.error._tag).toBe('System.Cancelled');
-      expect(result.error.message).toContain('user navigated away');
-    }
+    const error = errorOf(await pending);
+    expect(error).toMatchObject({ _tag: 'System.Cancelled', cause: 'user navigated away' });
+    expect(error.message).toContain('user navigated away');
   });
 
-  test('custom mapAbort overrides the cancellation error', async () => {
-    const controller = new AbortController();
-    const task = attemptAsync(
-      async () => {
-        await new Promise((resolve) => setTimeout(resolve, 50));
-        return 'never';
-      },
-      { mapAbort: () => NetworkErrors.Down() },
-    );
-
-    const promise = task.run({ signal: controller.signal });
-    controller.abort();
-    const result = await promise;
-
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error._tag).toBe('Network.Down');
-  });
-
-  test('pre-aborted signal short-circuits via the abort race (fn need not cooperate)', async () => {
-    const controller = new AbortController();
-    controller.abort('already gone');
-
-    // fn does not inspect the signal — the abort race must reject for us.
-    const task = attemptAsync(async () => {
-      await new Promise((resolve) => setTimeout(resolve, 50));
-      return 'never';
+  test('AbortSignal.timeout becomes System.Timeout', async () => {
+    expect(errorOf(await attemptAsync(never, { signal: AbortSignal.timeout(1) }))).toMatchObject({
+      _tag: 'System.Timeout',
+      cause: { name: 'TimeoutError' },
     });
+  });
 
-    const result = await task.run({ signal: controller.signal });
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) expect(result.error._tag).toBe('System.Cancelled');
+  test('does not start work when already aborted', async () => {
+    let ran = false;
+    const result = await attemptAsync(async () => { ran = true; }, { signal: AbortSignal.abort() });
+    expect(ran).toBe(false);
+    expect(errorOf(result)._tag).toBe('System.Cancelled');
+  });
+
+  test('is seen when the work itself aborts, even if it then throws', async () => {
+    const hanging = new AbortController();
+    expect(errorOf(await attemptAsync(() => { hanging.abort(); return never(); }, { signal: hanging.signal }))._tag).toBe('System.Cancelled');
+
+    const throwing = new AbortController();
+    const result = await attemptAsync(() => { throwing.abort(); throw new Error('real failure'); }, { signal: throwing.signal });
+    expect(errorOf(result)).toMatchObject({ _tag: 'System.Unexpected', message: 'real failure' });
+    await Bun.sleep(1); // an unhandled rejection would fail the test here
+  });
+
+  test('an AbortError from elsewhere is not a cancellation', async () => {
+    const { signal } = new AbortController();
+    const result = await attemptAsync(() => Promise.reject(new DOMException('remote', 'AbortError')), { signal });
+    expect(errorOf(result)._tag).toBe('System.Unexpected');
+  });
+
+  test('late rejections are handled and listeners are removed', async () => {
+    const controller = new AbortController();
+    let listeners = 0;
+    const { addEventListener, removeEventListener } = controller.signal;
+    controller.signal.addEventListener = (...args: any[]) => { listeners++; (addEventListener as any).apply(controller.signal, args); };
+    controller.signal.removeEventListener = (...args: any[]) => { listeners--; (removeEventListener as any).apply(controller.signal, args); };
+
+    await attemptAsync(async () => 1, { signal: controller.signal });
+    expect(listeners).toBe(0);
+
+    const pending = attemptAsync(async () => { await Bun.sleep(5); throw new Error('late'); }, { signal: controller.signal });
+    controller.abort();
+    expect(errorOf(await pending)._tag).toBe('System.Cancelled');
+    expect(listeners).toBe(0);
+    await Bun.sleep(10);
   });
 });

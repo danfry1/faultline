@@ -1,8 +1,5 @@
 import {
-  SystemErrors,
-  TaskResult,
   all,
-  attemptAsync,
   defineBoundary,
   defineError,
   defineErrors,
@@ -90,32 +87,6 @@ type _recoverType = Expect<
   Equal<typeof recovered, Result<{ id: string }, never>>
 >;
 
-const typedTask = TaskResult.from(async ({ signal }) => {
-  return ok(signal?.aborted ?? false);
-});
-
-type _taskRunType = Expect<
-  Equal<Awaited<ReturnType<typeof typedTask.run>>, Result<boolean, never>>
->;
-
-const asyncAttempt = attemptAsync(
-  async (_signal) => 1,
-  {
-    mapUnknown: () => UserErrors.NotFound({ userId: 'x' }),
-    mapAbort: () => SystemErrors.Cancelled({ reason: 'aborted' }),
-  },
-);
-
-type _attemptAsyncRun = Expect<
-  Equal<
-    Awaited<ReturnType<typeof asyncAttempt.run>>,
-    Result<
-      number,
-      Infer<typeof UserErrors.NotFound> | ReturnType<typeof SystemErrors.Cancelled>
-    >
-  >
->;
-
 const mappedBoundary = defineBoundary({
   name: 'domain-to-http',
   from: UserErrors,
@@ -186,26 +157,4 @@ type _ExplicitCodeLiteral = Expect<
 // Auto-generated code is also preserved as a literal type
 type _AutoCodeLiteral = Expect<
   Equal<ReturnType<typeof ExplicitCodeErrors.NotFound>['code'], 'USER_NOT_FOUND'>
->;
-
-// === Cancellation widening ===
-type CancelledTag = ReturnType<typeof SystemErrors.Cancelled>['_tag'];
-type _CancelledTagIsCorrect = Expect<Equal<CancelledTag, 'System.Cancelled'>>;
-
-// After .map, the error union must include System.Cancelled
-const _baseTask: TaskResult<number, never> = TaskResult.ok(1);
-const _mappedTask = _baseTask.map((v) => v + 1);
-type MappedError = Awaited<ReturnType<typeof _mappedTask.run>> extends Result<unknown, infer E> ? E : never;
-
-// MappedError should be a union containing System.Cancelled (the AppError instance)
-type _IncludesCancelled = Expect<
-  Equal<MappedError extends { _tag: 'System.Cancelled' } ? true : never, true>
->;
-
-// andThenTask also widens to include System.Cancelled
-const _innerTask: TaskResult<number, never> = TaskResult.ok(2);
-const _chainedTask = _baseTask.andThenTask(() => _innerTask);
-type ChainedError = Awaited<ReturnType<typeof _chainedTask.run>> extends Result<unknown, infer E> ? E : never;
-type _ChainedIncludesCancelled = Expect<
-  Equal<ChainedError extends { _tag: 'System.Cancelled' } ? true : never, true>
 >;

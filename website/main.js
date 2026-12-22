@@ -15,7 +15,7 @@ var codeKeywords = new Set([
 ])
 
 var codeTypes = new Set([
-  'Promise', 'Result', 'AppError', 'Infer', 'TaskResult', 'TypedPromise',
+  'Promise', 'Result', 'AppError', 'Infer', 'TypedPromise',
   'User', 'string', 'number', 'boolean', 'void', 'never', 'unknown',
   'Record', 'Partial', 'Extract', 'Exclude',
 ])
@@ -23,7 +23,7 @@ var codeTypes = new Set([
 var codeFaultline = new Set([
   'defineErrors', 'defineError', 'defineBoundary', 'configureErrors',
   'ok', 'err', 'isOk', 'isErr', 'isErrTag', 'match', 'catchTag',
-  'all', 'attempt', 'attemptAsync', 'fromUnknown', 'narrowError',
+  'all', 'attempt', 'attemptAsync', 'gen', 'fromUnknown', 'narrowError',
   'isAppError', 'isErrorTag', 'typedAsync',
   'serializeError', 'deserializeError', 'serializeResult', 'deserializeResult',
   'SystemErrors', 'UserErrors', 'PaymentErrors', 'HttpErrors',

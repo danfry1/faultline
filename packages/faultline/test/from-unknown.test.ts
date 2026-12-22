@@ -58,14 +58,14 @@ describe('fromUnknown', () => {
 
     expect(error._tag).toBe('System.Unexpected');
     expect(error.cause).toBe(thrown);
-    expect(error.data.detail).toBe(thrown);
+    expect(error.data).toMatchObject({ detail: thrown });
     expect(isAppError(thrown)).toBe(false);
   });
 
   test('string throws are tagged NonErrorThrown via the name field', () => {
     const error = fromUnknown('plain string');
     expect(error._tag).toBe('System.Unexpected');
-    expect(error.data.name).toBe('NonErrorThrown');
+    expect(error.data).toMatchObject({ name: 'NonErrorThrown' });
     expect(error.message).toBe('plain string');
   });
 });

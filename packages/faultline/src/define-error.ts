@@ -1,5 +1,6 @@
 import {
-  createAppError,
+  captureStack,
+  constructWithoutStack,
   ERROR_FACTORY_META,
   ERROR_GROUP_META,
 } from './error';
@@ -12,25 +13,35 @@ import type {
 export const ErrorOutput: unique symbol = Symbol.for('faultline.error-output');
 export type ErrorOutputKey = typeof ErrorOutput;
 
-/** Converts CamelCase to SCREAMING_SNAKE_CASE at the type level */
-type CamelToSnake<S extends string, IsFirst extends boolean = true> =
-  S extends `${infer C}${infer Rest}`
-    ? C extends Uppercase<C>
-      ? C extends Lowercase<C>
-        ? `${C}${CamelToSnake<Rest, false>}`
-        : IsFirst extends true
-          ? `${C}${CamelToSnake<Rest, false>}`
-          : `_${C}${CamelToSnake<Rest, false>}`
-      : `${Uppercase<C>}${CamelToSnake<Rest, false>}`
-    : '';
+type LowerAlpha =
+  | 'a' | 'b' | 'c' | 'd' | 'e' | 'f' | 'g' | 'h' | 'i' | 'j' | 'k' | 'l' | 'm'
+  | 'n' | 'o' | 'p' | 'q' | 'r' | 's' | 't' | 'u' | 'v' | 'w' | 'x' | 'y' | 'z';
+type UpperAlpha = Uppercase<LowerAlpha>;
+
+/**
+ * Type-level twin of `autoCodeFromTag`: 'User.NotFound' → 'USER_NOT_FOUND'.
+ * Like the runtime, it only breaks between a lowercase and an uppercase letter
+ * ('HTTPError' → 'HTTPERROR'). Tail-recursive, so long names stay within
+ * TypeScript's instantiation limit.
+ */
+type TagToCode<
+  Tag extends string,
+  AfterLower extends boolean = false,
+  Code extends string = '',
+> = string extends Tag
+  ? string
+  : Tag extends `${infer C}${infer Rest}`
+    ? C extends '.'
+      ? TagToCode<Rest, false, `${Code}_`>
+      : C extends LowerAlpha
+        ? TagToCode<Rest, true, `${Code}${Uppercase<C>}`>
+        : [AfterLower, C] extends [true, UpperAlpha]
+          ? TagToCode<Rest, false, `${Code}_${C}`>
+          : TagToCode<Rest, false, `${Code}${Uppercase<C>}`>
+    : Code;
 
 /** Auto-generates a code from namespace + key: User + NotFound → USER_NOT_FOUND */
-type AutoCode<Ns extends string, Key extends string> = `${CamelToSnake<Ns>}_${CamelToSnake<Key>}`;
-
-/** Auto-generates a code from a tag: 'User.NotFound' → 'USER_NOT_FOUND' */
-type TagToCode<Tag extends string> = Tag extends `${infer Ns}.${infer Key}`
-  ? AutoCode<Ns, Key>
-  : CamelToSnake<Tag>;
+type AutoCode<Ns extends string, Key extends string> = TagToCode<`${Ns}.${Key}`>;
 
 function camelToScreamingSnake(s: string): string {
   return s.replace(/([a-z])([A-Z])/g, '$1_$2').toUpperCase();
@@ -69,9 +80,17 @@ export type ErrorDefinition =
   | ErrorDefinitionZeroArg
   | ErrorDefinitionWithData<any>;
 
-export type FactoryArgs<Data> = [Data] extends [undefined]
-  ? []
-  : [data: Data];
+/**
+ * What a factory accepts, from the parameter of its `message` function:
+ * none for `undefined`, optional if it may be `undefined`, otherwise required.
+ */
+export type FactoryArgs<Data> = 0 extends 1 & Data
+  ? [data: Data]
+  : [Data] extends [undefined]
+    ? []
+    : undefined extends Data
+      ? [data?: Data]
+      : [data: Data];
 
 export interface ErrorFactory<
   Tag extends string,
@@ -159,7 +178,12 @@ function renderMessage<Data>(
   data: Data,
 ): string {
   if (typeof message === 'function') {
-    return message(data);
+    try {
+      return message(data);
+    } catch {
+      // Malformed data must not replace the error being reported with a TypeError
+      return autoMessageFromTag(tag);
+    }
   }
 
   return message ?? autoMessageFromTag(tag);
@@ -232,22 +256,12 @@ export function defineError(definition: {
   const code = definition.code ?? autoCodeFromTag(definition.tag);
   const hasMessageFn = typeof definition.message === 'function';
 
-  const factory = (...args: unknown[]) => {
-    if (hasMessageFn) {
-      if (args.length !== 1) {
-        throw new TypeError(
-          `Error factory ${definition.tag} expects exactly one argument.`,
-        );
-      }
-    } else if (args.length !== 0) {
-      throw new TypeError(
-        `Error factory ${definition.tag} expects no arguments.`,
-      );
-    }
-
+  const factory = (...args: unknown[]): AppError => {
+    // Extra arguments are ignored rather than rejected: factories get passed as callbacks
+    // (`mapUnknown: Errors.Failed`), and throwing here would replace the error being reported.
     const data = hasMessageFn ? args[0] : undefined;
 
-    const instance = createAppError({
+    const error = constructWithoutStack({
       tag: definition.tag,
       code,
       data,
@@ -255,19 +269,8 @@ export function defineError(definition: {
       message: renderMessage(definition.message, definition.tag, data),
       name: definition.tag,
     });
-
-    Object.defineProperty(instance, ERROR_FACTORY_META, {
-      value: {
-        tag: definition.tag,
-        code,
-        ...(definition.status !== undefined ? { status: definition.status } : {}),
-      } satisfies ErrorFactoryRuntimeMeta,
-      enumerable: false,
-      configurable: false,
-      writable: false,
-    });
-
-    return instance;
+    captureStack(error, factory);
+    return error;
   };
 
   attachFactoryMeta(factory, {

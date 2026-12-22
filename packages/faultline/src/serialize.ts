@@ -3,14 +3,17 @@ import {
   isAppError,
   isSerializedAppError,
   serializeAppError,
+  serializeForeign,
 } from './error';
-import { toJsonSafe } from './redaction';
+import { MAX_SERIALIZE_DEPTH, safeString } from './redaction';
 import type {
   AppError,
+  ContextFrame,
+  SerializedAppError,
   SerializedError,
 } from './error';
 import { SERIALIZED_ERROR_FORMAT_VERSION } from './error';
-import { isErr, isOk } from './result';
+import { isErr } from './result';
 import type { Result } from './result';
 import { ok, err } from './result';
 import { SystemErrors } from './system-errors';
@@ -44,23 +47,13 @@ export function serializeError(
     return serializeAppError(error);
   }
 
-  if (error instanceof Error) {
-    return {
-      kind: 'cause',
-      name: error.name,
-      message: error.message,
-      ...(error.stack ? { stack: error.stack } : {}),
-    };
-  }
-
-  return {
-    kind: 'cause',
-    message: String(error),
-    data: toJsonSafe(error),
-  };
+  return serializeForeign(error);
 }
 
-/** Serializes a Result into a stable JSON-safe format. */
+/**
+ * Serializes a Result into a stable format. Errors are made JSON-safe; an ok
+ * value is passed through unchanged and must itself be JSON-serializable.
+ */
 export function serializeResult<T, E extends AppError>(
   result: Result<T, E>,
 ): SerializedResult<T> {
@@ -68,9 +61,54 @@ export function serializeResult<T, E extends AppError>(
   return result.toJSON() as SerializedResult<T>;
 }
 
+function reviveContext(context: unknown): readonly ContextFrame[] {
+  return Array.isArray(context)
+    ? context.filter((frame) => frame !== null && typeof frame === 'object' && !Array.isArray(frame))
+    : [];
+}
+
+/** Revives a nested serialized AppError. Anything else is kept in its serialized form. */
+function reviveNested(value: unknown, depth: number): unknown {
+  return isSerializedAppError(value) && depth < MAX_SERIALIZE_DEPTH
+    ? reviveError(value, depth)
+    : value;
+}
+
+/** `System.Combined` carries AppErrors in its data; revive them along with the parent. */
+function reviveData(input: SerializedAppError, depth: number): unknown {
+  // Type narrowing: data is untrusted, so the shape is checked before use
+  const errors = (input.data as { errors?: unknown } | null | undefined)?.errors;
+  if (input._tag !== 'System.Combined' || !Array.isArray(errors)) return input.data;
+
+  return {
+    ...(input.data as object),
+    errors: errors.map((entry) =>
+      entry !== null && typeof entry === 'object' && 'error' in entry
+        ? { ...entry, error: reviveNested(entry.error, depth + 1) }
+        : entry,
+    ),
+  };
+}
+
+function reviveError(input: SerializedAppError, depth: number): AppError {
+  return createAppError({
+    tag: input._tag,
+    code: input.code,
+    data: reviveData(input, depth),
+    status: typeof input.status === 'number' ? input.status : undefined,
+    message: input.message,
+    name: input._tag,
+    context: reviveContext(input.context),
+    cause: reviveNested(input.cause, depth + 1),
+  }, deserializeError);
+}
+
 /**
  * Deserializes a serialized error back into an AppError.
  * Returns a Result — `Ok(AppError)` on success, `Err(SerializationFailed)` on invalid input.
+ *
+ * Only the envelope is validated. `data` is whatever the sender put there, so
+ * treat it as untrusted when the input crosses a trust boundary.
  */
 export function deserializeError(
   input: unknown,
@@ -86,44 +124,18 @@ export function deserializeError(
     }));
   }
 
-  if (!isSerializedAppError(input)) {
-    return err(SystemErrors.SerializationFailed({
-      reason: 'Input does not match serialized AppError format',
-    }));
+  if (isSerializedAppError(input)) {
+    return ok(reviveError(input, 0));
   }
 
-  if (input._version !== SERIALIZED_ERROR_FORMAT_VERSION) {
-    return err(SystemErrors.SerializationFailed({
-      reason: `Version mismatch: expected ${SERIALIZED_ERROR_FORMAT_VERSION}, got ${input._version}`,
-    }));
-  }
-
-  // Recursively deserialize cause if it's a serialized AppError
-  let cause: unknown = input.cause;
-  if (cause && typeof cause === 'object' && '_format' in cause) {
-    // Type narrowing: cause confirmed as non-null object with '_format' property, cast to SerializedError for format check
-    const causeObj = cause as SerializedError;
-    if ('_format' in causeObj && isSerializedAppError(causeObj)) {
-      const causeResult = deserializeError(causeObj);
-      if (isOk(causeResult)) {
-        cause = causeResult.value;
-      }
-      // If cause deserialization fails, keep original serialized form
-    }
-  }
-
-  const error = createAppError({
-    tag: input._tag,
-    code: input.code,
-    data: input.data,
-    status: input.status,
-    message: input.message,
-    name: input._tag,
-    context: input.context,
-    cause,
-  });
-
-  return ok(error);
+  // Type narrowing: input confirmed as a non-null object above
+  const { _format, _version } = input as Record<string, unknown>;
+  return err(SystemErrors.SerializationFailed({
+    reason:
+      _format === 'faultline' && _version !== SERIALIZED_ERROR_FORMAT_VERSION
+        ? `Version mismatch: expected ${SERIALIZED_ERROR_FORMAT_VERSION}, got ${safeString(_version)}`
+        : 'Input does not match serialized AppError format',
+  }));
 }
 
 /**
@@ -167,6 +179,6 @@ export function deserializeResult<T>(
   }
 
   return err(SystemErrors.SerializationFailed({
-    reason: `Unknown result type: ${String(obj._type)}`,
+    reason: `Unknown result type: ${safeString(obj._type)}`,
   }));
 }

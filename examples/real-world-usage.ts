@@ -14,7 +14,8 @@ import {
   defineBoundary,
   match,
   all,
-  TaskResult,
+  gen,
+  isErrorTag,
   serializeError,
   configureErrors,
   type Result,
@@ -309,19 +310,17 @@ function fetchUserFromApi(userId: string) {
   return attemptAsync(
     async (signal) => {
       const response = await fetch(`https://api.example.com/users/${userId}`, { signal });
+      if (response.status === 404) throw UserErrors.NotFound({ userId });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return response.json() as Promise<User>;
     },
-    // Custom error mapping:
     {
-      mapUnknown: (thrown) =>
-        UserErrors.NotFound({ userId }),
+      signal: AbortSignal.timeout(5_000),
+      // Keep the failure we expect; anything else becomes System.Unexpected
+      mapUnknown: (thrown) => (isErrorTag(thrown, UserErrors.NotFound) ? thrown : undefined),
     },
   );
-  // Returns: TaskResult<User, User.NotFound | System.Cancelled>
-  // - Network failures → User.NotFound (your typed error)
-  // - AbortSignal fired → System.Cancelled (built-in)
-  // - The original Error is preserved as .cause
+  // Returns: Promise<Result<User, User.NotFound | System.Unexpected | System.Timeout | System.Cancelled>>
 }
 
 // ============================================================================
@@ -425,30 +424,23 @@ function handlePurchase(req: PurchaseRequest) {
 }
 
 // ============================================================================
-// STEP 10: Async pipelines — fetch, transform, handle
+// STEP 10: Several steps — gen unwraps each one and stops at the first error
 // ============================================================================
 
 function loadUserProfile(userId: string) {
-  return (
-    attemptAsync(async () => {
-      const res = await fetch(`https://api.example.com/users/${userId}`);
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      return (await res.json()) as User;
-    })
-      // Map the generic System.Unexpected to our domain error
-      .catchTag('System.Unexpected', () =>
-        TaskResult.err(UserErrors.NotFound({ userId })),
-      )
-      // Transform the data
-      .map((user) => ({
-        displayName: user.name,
-        email: user.email,
-        avatar: `https://avatars.example.com/${user.id}.png`,
-      }))
-      // Add observability context
-      .withContext({ layer: 'service', operation: 'loadUserProfile' })
-  );
-  // Returns: TaskResult<Profile, User.NotFound | System.Cancelled>
+  return gen(async function* () {
+    const user = yield* (await fetchUserFromApi(userId)).withContext({
+      layer: 'service',
+      operation: 'loadUserProfile',
+    });
+
+    return {
+      displayName: user.name,
+      email: user.email,
+      avatar: `https://avatars.example.com/${user.id}.png`,
+    };
+  });
+  // Returns: Promise<Result<Profile, …every error of fetchUserFromApi>>
 }
 
 // ============================================================================
@@ -484,13 +476,7 @@ function logError(error: AppError) {
 
 function setupProduction() {
   configureErrors({
-    captureStack: false, // No stack traces in production (performance)
-    redactPaths: [
-      'data.password',
-      'data.token',
-      'data.authorization',
-      'context.*.meta.apiKey',
-    ],
+    redactPaths: ['**.password', '**.token', '**.authorization', '**.apiKey'],
   });
   // Now serializeError() automatically replaces these values with '[REDACTED]'.
   // No risk of leaking secrets to your logging pipeline.

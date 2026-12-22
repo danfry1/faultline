@@ -10,7 +10,7 @@
   "scripts": {
     "build": "bun --filter '*' build",
     "test": "bun --filter '*' test",
-    "typecheck": "bun --filter '*' typecheck",
+    "typecheck": "bun --filter '*' typecheck && tsc --noEmit",
     "lint": "oxlint .",
     "lint:eslint": "eslint examples/",
     "lint:deps": "syncpack lint",

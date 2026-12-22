@@ -1,5 +1,14 @@
 import { getErrorConfig } from './config';
-import { applyRedactions, cloneValue, toJsonSafe } from './redaction';
+import {
+  applyRedactions,
+  cloneValue,
+  MAX_SERIALIZE_DEPTH,
+  MAX_SERIALIZE_NODES,
+  safeGet,
+  safeString,
+  toJsonSafe,
+} from './redaction';
+import type { ErrorSerializer, SerializeBudget } from './redaction';
 
 export interface ContextFrame {
   readonly layer?: 'ui' | 'client' | 'service' | 'domain' | 'infra' | 'transport' | (string & {});
@@ -14,8 +23,13 @@ export interface SerializedCause {
   readonly kind: 'cause';
   readonly name?: string;
   readonly message?: string;
+  /** `code` of a native error, e.g. `'ECONNREFUSED'`. */
+  readonly code?: string | number;
   readonly stack?: string;
   readonly data?: unknown;
+  readonly cause?: SerializedError;
+  /** Members of an `AggregateError`. */
+  readonly errors?: readonly SerializedError[];
 }
 
 /** Error serialization version. Note: result version is SERIALIZED_RESULT_FORMAT_VERSION in serialize.ts. Both inlined in result.ts toJSON(). */
@@ -63,7 +77,11 @@ export interface AppError<
    * Chain multiple context additions before error creation when possible.
    */
   withContext(frame: ContextFrame): AppError<Tag, Code, Data>;
-  toJSON(): SerializedAppError<Tag, Code, Data>;
+  /**
+   * For logs and trusted services: includes `data`, `context` and causes. Use `toProblemDetails`
+   * for clients. `data` is `unknown` because serializing changes it, e.g. a Date becomes a string.
+   */
+  toJSON(): SerializedAppError<Tag, Code>;
 }
 
 export interface AppErrorInit<
@@ -121,63 +139,122 @@ function normalizeContext(
   return Object.freeze(context.map((frame) => cloneFrame(frame)));
 }
 
-function serializeCauseValue(cause: unknown): SerializedError | undefined {
-  if (cause === null || cause === undefined) {
-    return undefined;
+/** `instanceof Error` that also recognizes errors from another realm (vm contexts, iframes). */
+export function isNativeError(value: unknown): value is Error {
+  try {
+    return value instanceof Error || Object.prototype.toString.call(value) === '[object Error]';
+  } catch {
+    // A revoked proxy throws on any inspection
+    return false;
+  }
+}
+
+interface SerializeState extends SerializeBudget {
+  /** Errors currently being serialized, so a cause pointing back up the chain is cut off. */
+  readonly active: Set<unknown>;
+}
+
+/** Reads a field that should be a string from an error that may not honor that. */
+function readString(error: object, key: string): string | undefined {
+  const value = safeGet(error, key);
+  return value === undefined || typeof value === 'string' ? value : safeString(value);
+}
+
+function serializeCauseValue(cause: unknown, state: SerializeState, depth: number): SerializedError {
+  if (state.active.has(cause)) return { kind: 'cause', message: '[Circular]' };
+  if (depth >= MAX_SERIALIZE_DEPTH || ++state.nodes > MAX_SERIALIZE_NODES) {
+    return { kind: 'cause', message: '[Truncated]' };
   }
 
-  if (cause instanceof Error) {
-    if (isAppError(cause)) {
-      return serializeAppError(cause);
-    }
-    return {
+  if (isAppError(cause)) return serializeApp(cause, state, depth);
+
+  if (isNativeError(cause)) {
+    state.active.add(cause);
+    const code = safeGet(cause, 'code');
+    const stack = readString(cause, 'stack');
+    const errors = safeGet(cause, 'errors');
+    const inner = safeGet(cause, 'cause');
+    const serialized: SerializedCause = {
       kind: 'cause',
-      name: cause.name,
-      message: cause.message,
-      ...(cause.stack ? { stack: cause.stack } : {}),
+      name: readString(cause, 'name'),
+      message: readString(cause, 'message'),
+      ...(typeof code === 'string' || typeof code === 'number' ? { code } : {}),
+      ...(stack ? { stack } : {}),
+      ...(Array.isArray(errors)
+        ? { errors: errors.map((item) => serializeCauseValue(item, state, depth + 1)) }
+        : {}),
+      ...(inner !== undefined && inner !== null
+        ? { cause: serializeCauseValue(inner, state, depth + 1) }
+        : {}),
     };
+    state.active.delete(cause);
+    return serialized;
   }
 
-  if (typeof cause === 'symbol') {
-    return { kind: 'cause', name: 'Symbol', message: cause.toString() };
-  }
+  if (cause !== null && typeof cause === 'object') {
+    const data = toJsonSafe(cause, undefined, depth, state);
 
-  if (typeof cause === 'bigint') {
-    return { kind: 'cause', name: 'BigInt', message: cause.toString() };
+    // Already serialized, e.g. the cause of an error that went through deserializeError
+    if (isSerializedAppError(data) || isSerializedCause(data)) return data;
+
+    const type = safeGet(cause, 'constructor');
+    const name = typeof type === 'function' ? type.name : '';
+    return { kind: 'cause', name: name || 'Object', message: safeString(cause), data };
   }
 
   return {
     kind: 'cause',
-    name: typeof cause === 'object' ? cause.constructor?.name ?? 'Object' : typeof cause,
-    message: String(cause),
+    name:
+      typeof cause === 'symbol' ? 'Symbol' : typeof cause === 'bigint' ? 'BigInt' : typeof cause,
+    message: safeString(cause),
   };
 }
 
-export function serializeAppError<
-  Tag extends string = string,
-  Code extends string = string,
-  Data = unknown,
->(error: AppError<Tag, Code, Data>): SerializedAppError<Tag, Code, Data> {
-  const serialized: SerializedAppError<Tag, Code, Data> = {
+function serializeApp<Tag extends string, Code extends string>(
+  error: AppError<Tag, Code>,
+  state: SerializeState,
+  depth: number,
+): SerializedAppError<Tag, Code> {
+  state.active.add(error);
+
+  // An AppError inside `data` keeps its tag, code and data; System.Combined relies on this
+  const nestedError: ErrorSerializer = (nested, level) =>
+    isAppError(nested)
+      ? serializeCauseValue(nested, state, level)
+      : { name: readString(nested, 'name'), message: readString(nested, 'message') };
+
+  const serialized: SerializedAppError<Tag, Code> = {
     _format: 'faultline',
     _version: SERIALIZED_ERROR_FORMAT_VERSION,
     _tag: error._tag,
     name: error.name,
     code: error.code,
     message: error.message,
-    data: toJsonSafe(error.data),
-    context: toJsonSafe(error.context),
+    data: toJsonSafe(error.data, nestedError, depth, state),
+    // toJsonSafe keeps the shape of the frames; only values inside `meta` can change
+    context: toJsonSafe(error.context, nestedError, 0, state) as readonly ContextFrame[],
     ...(error.status !== undefined ? { status: error.status } : {}),
-    ...(error.cause !== undefined
-      ? { cause: serializeCauseValue(error.cause) }
+    ...(error.cause !== undefined && error.cause !== null
+      ? { cause: serializeCauseValue(error.cause, state, depth + 1) }
       : {}),
   };
 
-  // Return type narrowing: applyRedactions returns generic T, narrowing back to SerializedAppError preserves parameterization
+  state.active.delete(error);
+  return applyRedactions(serialized, getErrorConfig().redactPaths);
+}
+
+export function serializeAppError<Tag extends string, Code extends string>(
+  error: AppError<Tag, Code>,
+): SerializedAppError<Tag, Code> {
+  return serializeApp(error, { active: new Set(), nodes: 0 }, 0);
+}
+
+/** Serializes a value that is not an AppError, applying the configured redactions. */
+export function serializeForeign(value: unknown): SerializedError {
   return applyRedactions(
-    serialized,
+    serializeCauseValue(value, { active: new Set(), nodes: 0 }, 0),
     getErrorConfig().redactPaths,
-  ) as SerializedAppError<Tag, Code, Data>;
+  );
 }
 
 class DefinedAppError<
@@ -186,6 +263,8 @@ class DefinedAppError<
   Data,
 > extends Error implements AppError<Tag, Code, Data> {
   declare readonly cause?: unknown;
+  // Declared as a field so it is defined rather than assigned, which fails if Error.prototype is frozen
+  override name: string;
   readonly _tag: Tag;
   readonly code: Code;
   readonly data: Data;
@@ -205,26 +284,6 @@ class DefinedAppError<
     this.data = init.data;
     this.status = init.status;
     this.context = normalizeContext(init.context);
-
-    const { captureStack } = getErrorConfig();
-
-    if (!captureStack) {
-      this.stack = undefined;
-    } else if (init.stack !== undefined) {
-      this.stack = init.stack;
-    } else if (
-      // V8 augmentation: captureStackTrace is non-standard, cast ErrorConstructor to include optional method
-      typeof (Error as ErrorConstructor & {
-        captureStackTrace?: (target: object, constructor?: Function) => void;
-      }).captureStackTrace === 'function'
-    ) {
-      // V8 augmentation: guaranteed by typeof check above
-      (
-        Error as ErrorConstructor & {
-          captureStackTrace: (target: object, constructor?: Function) => void;
-        }
-      ).captureStackTrace(this, DefinedAppError);
-    }
   }
 
   withCause(cause: unknown): AppError<Tag, Code, Data> {
@@ -255,8 +314,66 @@ class DefinedAppError<
     });
   }
 
-  toJSON(): SerializedAppError<Tag, Code, Data> {
+  toJSON(): SerializedAppError<Tag, Code> {
     return serializeAppError(this);
+  }
+}
+
+// V8 augmentation: non-standard members, absent on some engines
+const V8Error = Error as ErrorConstructor & {
+  captureStackTrace?: (target: object, constructor?: Function) => void;
+  stackTraceLimit?: number;
+};
+
+function setStack(error: Error, stack: string): void {
+  Object.defineProperty(error, 'stack', {
+    value: stack,
+    enumerable: false,
+    configurable: true,
+    writable: true,
+  });
+}
+
+/**
+ * @internal `Error`'s constructor always captures a stack, which is most of the cost of
+ * creating an error. The caller sets the stack itself, so skip that one.
+ */
+export function constructWithoutStack<Tag extends string, Code extends string, Data>(
+  init: AppErrorInit<Tag, Code, Data>,
+): AppError<Tag, Code, Data> {
+  const limit = V8Error.stackTraceLimit;
+
+  if (!V8Error.captureStackTrace || typeof limit !== 'number') {
+    return new DefinedAppError(init);
+  }
+
+  try {
+    V8Error.stackTraceLimit = 0;
+  } catch {
+    // Read-only under --frozen-intrinsics
+    return new DefinedAppError(init);
+  }
+
+  try {
+    return new DefinedAppError(init);
+  } finally {
+    V8Error.stackTraceLimit = limit;
+  }
+}
+
+/**
+ * @internal Sets the error's stack, starting at the caller of `captureFrom`.
+ *
+ * Call this as a statement from inside `captureFrom`, never in return position:
+ * JavaScriptCore eliminates tail calls, and a `captureFrom` that is no longer
+ * on the stack yields an empty trace.
+ */
+export function captureStack(error: AppError, captureFrom: Function): void {
+  if (!getErrorConfig().captureStack) {
+    // Keep the header line: loggers and reporters expect `stack` to be a string
+    setStack(error, `${error.name}: ${error.message}`);
+  } else if (V8Error.captureStackTrace) {
+    V8Error.captureStackTrace(error, captureFrom);
   }
 }
 
@@ -265,13 +382,25 @@ export function createAppError<
   Tag extends string,
   Code extends string,
   Data,
->(init: AppErrorInit<Tag, Code, Data>): AppError<Tag, Code, Data> {
-  return new DefinedAppError(init);
+>(
+  init: AppErrorInit<Tag, Code, Data>,
+  /** A function currently on the stack; the trace starts at its caller. */
+  captureFrom?: Function,
+): AppError<Tag, Code, Data> {
+  const error = constructWithoutStack(init);
+
+  if (init.stack !== undefined) {
+    setStack(error, init.stack);
+  } else {
+    captureStack(error, captureFrom ?? createAppError);
+  }
+
+  return error;
 }
 
 /** Returns `true` if the value is an AppError instance. */
 export function isAppError(value: unknown): value is AppError {
-  return value instanceof Error && APP_ERROR_SYMBOL in value;
+  return isNativeError(value) && APP_ERROR_SYMBOL in value;
 }
 
 /** Returns `true` if the value matches the serialized AppError format. */
@@ -301,6 +430,14 @@ export function isSerializedCause(value: unknown): value is SerializedCause {
 
 /** Returns factory runtime metadata (tag, code, status) from an error factory or instance, or `undefined`. */
 export function getFactoryMeta(value: unknown): ErrorFactoryRuntimeMeta | undefined {
+  if (isAppError(value)) {
+    return {
+      tag: value._tag,
+      code: value.code,
+      ...(value.status !== undefined ? { status: value.status } : {}),
+    };
+  }
+
   if (!value || (typeof value !== 'function' && typeof value !== 'object')) {
     return undefined;
   }
