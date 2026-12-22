@@ -6,36 +6,29 @@ import { ErrorOutput } from './define-error';
 import type { UnexpectedError } from './system-errors';
 
 /**
- * A Promise that carries error type information.
+ * A promise that says what it rejects with. At runtime it is an ordinary promise.
  *
- * `TypedPromise<User, NotFoundError>` extends `Promise<User>` — it IS a promise.
- * The difference: `.catch()` and `.then(null, onrejected)` know the error types.
+ * `throws` returns one. Name the type yourself in interfaces and declarations,
+ * where there is no function body to infer from.
  *
- * Usage:
  * ```ts
- * // TypeScript only allows `Promise` as an async function's return type (TS1064),
- * // so annotate the variable instead, or use `typedAsync`.
- * const getUser: (id: string) => TypedPromise<User, Infer<typeof UserErrors.NotFound>> = async (id) => {
- *   const user = await db.find(id)
- *   if (!user) throw UserErrors.NotFound({ userId: id })
- *   return user
+ * interface UserStore {
+ *   find(id: string): TypedPromise<User, Infer<typeof UserErrors.NotFound>>;
  * }
- *
- * getUser('123').catch((e) => {
- *   // e is `Infer<typeof UserErrors.NotFound> | Error` — not `any`
- *   if (isErrorTag(e, UserErrors.NotFound)) {
- *     e.data.userId   // string
- *   }
- * })
  * ```
  */
 export interface TypedPromise<T, E extends AppError = never>
   extends Promise<T> {
+  // Without a rejection handler the same errors still come out
+  then<TResult = T>(
+    onfulfilled?: ((value: T) => TResult | PromiseLike<TResult>) | null,
+  ): TypedPromise<TResult, E>;
   then<TResult1 = T, TResult2 = never>(
-    onfulfilled?: ((value: T) => TResult1 | PromiseLike<TResult1>) | null,
-    onrejected?:
+    onfulfilled: ((value: T) => TResult1 | PromiseLike<TResult1>) | null | undefined,
+    onrejected:
       | ((reason: E | Error) => TResult2 | PromiseLike<TResult2>)
-      | null,
+      | null
+      | undefined,
   ): Promise<TResult1 | TResult2>;
 
   catch<TResult = never>(
@@ -43,6 +36,8 @@ export interface TypedPromise<T, E extends AppError = never>
       | ((reason: E | Error) => TResult | PromiseLike<TResult>)
       | null,
   ): Promise<T | TResult>;
+
+  finally(onfinally?: (() => void) | null): TypedPromise<T, E>;
 }
 
 /**
@@ -171,29 +166,28 @@ export function isErrorTag(
 }
 
 /**
- * Wraps an async function so its return type carries error information.
+ * Declares which errors an async function throws. Arguments and return type are inferred.
  *
- * This is a zero-cost type annotation helper. At runtime it just calls the
- * function and returns the promise. The only difference is the return TYPE
- * includes the error information for `.catch()` and `.then()`.
+ * Callers get them typed in `.catch()`, and the ESLint rules use them: `throw-type-mismatch`
+ * checks the body against the list, `uncovered-catch` checks the callers. At runtime
+ * it returns the function unchanged.
  *
+ * (An async function cannot be annotated directly: TypeScript only accepts `Promise` there.)
+ *
+ * @example
  * ```ts
- * const getUser = typedAsync<User, Infer<typeof UserErrors.NotFound>>()(
- *   async (id: string) => {
- *     const user = await db.find(id)
- *     if (!user) throw UserErrors.NotFound({ userId: id })
- *     return user
- *   }
- * )
- *
- * // getUser('123') returns TypedPromise<User, Infer<typeof UserErrors.NotFound>>
+ * const getUser = throws([UserErrors.NotFound], async (id: string) => {
+ *   const user = await db.find(id);
+ *   if (!user) throw UserErrors.NotFound({ userId: id });
+ *   return user;
+ * });
+ * // (id: string) => TypedPromise<User, User.NotFound>
  * ```
  */
-export function typedAsync<T, E extends AppError = never>() {
-  return <Args extends unknown[]>(
-    fn: (...args: Args) => Promise<T>,
-  ): ((...args: Args) => TypedPromise<T, E>) => {
-    // Zero-cost type annotation: fn returns Promise<T>, TypedPromise<T,E> extends Promise<T> so cast is safe
-    return fn as (...args: Args) => TypedPromise<T, E>;
-  };
+export function throws<const S extends ErrorSource, Args extends unknown[], T>(
+  _errors: S,
+  fn: (...args: Args) => Promise<T>,
+): (...args: Args) => TypedPromise<T, Extract<InferErrors<S>, AppError>> {
+  // Only the type changes: a TypedPromise is an ordinary promise
+  return fn as (...args: Args) => TypedPromise<T, Extract<InferErrors<S>, AppError>>;
 }

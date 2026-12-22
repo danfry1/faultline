@@ -165,9 +165,29 @@ When you're ready, turn up the ESLint rules:
 faultline.configs.strict
 ```
 
+Then list what an async function throws. Arguments and return type are inferred, and it runs unchanged:
+
+```ts
+import { throws } from 'faultline';
+
+const loadProfile = throws([UserErrors.NotFound], async (id: string) => {
+  const user = await db.users.find(id);
+  if (!user) throw UserErrors.NotFound({ userId: id });
+  return user;
+});
+
+const user = await loadProfile(id).catch((e) => {
+  // e: User.NotFound | Error, not any
+  if (isErrorTag(e, UserErrors.NotFound)) return createProfile(e.data.userId);
+  throw e;
+});
+```
+
 Now the linter also:
-- **Warns on uncovered catch blocks** — if a function throws `NotFound` and `Unauthorized`, the linter tells you when your catch only handles one of them
-- **Catches throw/type drift** — if you declare a TypedPromise with certain errors but throw different ones, the linter flags it
+- **Warns on uncovered catch blocks** — if a function throws `NotFound` and `Unauthorized`, the linter tells you when your catch handles only one of them and drops the other
+- **Catches drift** — if a function throws an error it does not list, itself or through a function it calls, the linter flags it. Errors it catches don't count
+
+In an interface or declaration there is no body to infer from, so write the type: `find(id: string): TypedPromise<User, Infer<typeof UserErrors.NotFound>>`.
 
 You're still using `throw` and `catch`. But now the tooling ensures your catch blocks are complete.
 
@@ -572,7 +592,7 @@ Three preset configs matching the adoption stages:
 | `faultline/no-unused-result` | Disallow ignoring a returned `Result`, which loses its error (on in every preset) |
 | `faultline/no-raw-throw` | Enforce typed error factories over `throw new Error()` |
 | `faultline/uncovered-catch` | Ensure catch blocks handle all throwable error types |
-| `faultline/throw-type-mismatch` | Detect drift between thrown errors and TypedPromise declarations |
+| `faultline/throw-type-mismatch` | Detect drift between the errors a function throws and the ones it lists in `throws` |
 
 **Known limitations:** see [`eslint-plugin-faultline/LIMITATIONS.md`](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) for patterns the rules can't currently detect.
 
@@ -649,6 +669,7 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
 | `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
 | `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
+| `throws(errors, fn)` | Declare which errors an async function throws |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |
 | `isAppError(e)` | Type guard for `AppError` |
 | `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |

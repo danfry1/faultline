@@ -6,7 +6,7 @@ import {
   isErr,
   narrowError,
   isErrorTag,
-  typedAsync,
+  throws,
   type TypedPromise,
   type Infer,
 } from '../src/index';
@@ -152,12 +152,9 @@ describe('TypedPromise', () => {
   });
 });
 
-describe('typedAsync', () => {
+describe('throws', () => {
   test('creates a typed async function wrapper', async () => {
-    const getUser = typedAsync<
-      { id: string; name: string },
-      Infer<typeof UserErrors.NotFound>
-    >()(async (id: string) => {
+    const getUser = throws(UserErrors.NotFound, async (id: string) => {
       if (id === 'missing') throw UserErrors.NotFound({ userId: id });
       return { id, name: 'Alice' };
     });

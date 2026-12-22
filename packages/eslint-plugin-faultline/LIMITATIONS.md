@@ -10,29 +10,22 @@ Only statements are checked. A Result returned from a callback whose return valu
 
 ### Design constraint: requires declared error return types
 
-The rule extracts error tags from the return types of functions called inside the try block. Functions without an explicit error-typed return (e.g., `TypedPromise<T, E>`, `Result<T, E>`, an async function returning a Result) produce zero tags, so the rule reports nothing — even if those functions throw faultline errors at runtime.
+The rule reads the errors of a call from its return type. Only functions declared with `throws(errors, fn)` or a `TypedPromise<T, E>` return type carry them. For any other function the rule reports nothing, even if it throws faultline errors at runtime.
 
-Affected patterns:
-- Functions with implicit/inferred return types (`function getUser(id: string) { throw UserErrors.NotFound(...); }` — no `TypedPromise` annotation)
-- Class methods without typed-return annotations (`doThing(): number` — `number` carries no faultline markers)
-- Nested-try helpers whose return type is inferred as `never` by TypeScript (TypeScript correctly infers a function that always throws as returning `never`; `extractErrorTagsFromType(never)` returns `[]`)
-- Re-throws of caught variables (`throw e`) — the catch variable is typed as `unknown`, even after `isErrorTag` / `narrowError` guards
-
-**Workaround:** annotate functions that throw faultline errors with their error-typed return (`TypedPromise<T, ...>` for async, or `Result<T, ...>` if you've adopted Stage 3). The rule then catches missed cases at every call site.
+**Workaround:** declare what the function throws:
 
 ```ts
-// Before — invisible to uncovered-catch
-function getUser(id: string) {
+const getUser = throws(UserErrors.NotFound, async (id: string) => {
   if (!id) throw UserErrors.NotFound({ userId: id });
   return { id };
-}
-
-// After — uncovered-catch fires at every unhandled call site
-const getUser: (id: string) => TypedPromise<{ id: string }, Infer<typeof UserErrors.NotFound>> = async (id) => {
-  if (!id) throw UserErrors.NotFound({ userId: id });
-  return { id };
-};
+});
 ```
+
+A `throw` written directly in the try block is always seen. A function that returns a `Result` does not throw its errors, so it is ignored.
+
+### Passing the error on counts as handling it
+
+With `isErrorTag`, the rule reports errors that the catch block neither tests for nor passes on. Rethrowing the error, or giving it to any function (`log(e)`), counts as passing it on.
 
 ### Getter access is not a CallExpression
 
@@ -61,28 +54,20 @@ This is intentional design, not a bug — listed here so the asymmetry is clear.
 
 ## `throw-type-mismatch`
 
-### Transitive errors through `await` ternaries and `Promise.all`
+### Calls it cannot see through
 
-```ts
-async function fn(): TypedPromise<number, Infer<typeof E.A>> {
-  return await (flag ? throwsA() : throwsB());
-}
-```
-
-The transitive check inspects `await callExpr()` directly. Ternaries and `Promise.all` patterns are not unwrapped — the `await-shapes` fixture marks these as `shouldNotReport`.
-
-**Workaround:** await each branch separately, so each `await` is a direct call. The rule then catches transitive errors from both.
+The errors of awaited and returned calls are checked, including in ternaries, `a ?? b`, and array literals in `Promise.all` and `Promise.race`. A promise stored in a variable and awaited later, or `Promise.all(ids.map(load))`, is not.
 
 ### Dynamic throws of unknown-type values
 
 ```ts
 async function declaresA(): TypedPromise<number, Infer<typeof E.A>> {
   const wrong: unknown = E.B();
-  throw wrong; // reported as undeclaredThrow after the Group K fix
+  throw wrong; // reported as undeclaredThrow
 }
 ```
 
-After the Group K fix (`throw <identifier>` is now reported when the surrounding function declares a TypedPromise error and the thrown variable's type has no resolvable `_tag`), this IS detected and flagged as `undeclaredThrow`. This is no longer a limitation — but worth knowing that the variable's actual runtime value is not inspected. If `wrong` happened to carry an `E.A` error at runtime, the rule would still report it as undeclared because the declared type is `unknown`.
+The rule reports `throw <identifier>` when the surrounding function declares a TypedPromise error and the thrown variable's type has no resolvable `_tag`. The variable's actual runtime value is not inspected. If `wrong` happened to carry an `E.A` error at runtime, the rule would still report it as undeclared because the declared type is `unknown`.
 
 ## Performance
 

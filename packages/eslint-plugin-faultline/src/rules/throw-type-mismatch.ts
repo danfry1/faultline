@@ -1,31 +1,73 @@
 import { ESLintUtils, TSESTree } from '@typescript-eslint/utils';
 import ts from 'typescript';
-import { extractErrorTagsFromType } from '../utils/type-analysis';
+import { analyzeCatch, isRethrow } from '../utils/catch-clause';
+import { extractErrorTagsFromType, extractThrownTags } from '../utils/type-analysis';
 
 const createRule = ESLintUtils.RuleCreator(
   (name) => `https://faultline.dev/rules/${name}`,
 );
 
-/**
- * Extracts declared error tags from a function's return type.
- * Handles TypedPromise<T, E> and Promise<T> where E carries error info.
- */
-function getDeclaredErrorTags(
-  checker: ts.TypeChecker,
-  functionNode: ts.Node,
-): string[] {
-  const type = checker.getTypeAtLocation(functionNode);
-  const callSignatures = type.getCallSignatures();
-  if (callSignatures.length === 0) return [];
+type FunctionNode =
+  | TSESTree.FunctionDeclaration
+  | TSESTree.FunctionExpression
+  | TSESTree.ArrowFunctionExpression;
 
-  const tagSet = new Set<string>();
-  for (const sig of callSignatures) {
-    const returnType = checker.getReturnTypeOfSignature(sig);
-    for (const tag of extractErrorTagsFromType(checker, returnType)) {
-      tagSet.add(tag);
-    }
+function isFunction(node: TSESTree.Node): node is FunctionNode {
+  return (
+    node.type === 'FunctionDeclaration' ||
+    node.type === 'FunctionExpression' ||
+    node.type === 'ArrowFunctionExpression'
+  );
+}
+
+/** Error tags in the return types of a function type's signatures. */
+function getDeclaredErrorTags(checker: ts.TypeChecker, type: ts.Type): string[] {
+  const tags = type
+    .getCallSignatures()
+    .flatMap((sig) => extractErrorTagsFromType(checker, checker.getReturnTypeOfSignature(sig)));
+  return [...new Set(tags)];
+}
+
+const nameOf = (callee: TSESTree.Node): string | undefined =>
+  callee.type === 'Identifier'
+    ? callee.name
+    : callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
+      ? callee.property.name
+      : undefined;
+
+/** `Promise.all([...])` and `Promise.race([...])` reject with the error of any element. */
+function promiseListElements(call: TSESTree.CallExpression): TSESTree.Node[] | undefined {
+  const { callee } = call;
+  const isList =
+    callee.type === 'MemberExpression' &&
+    callee.object.type === 'Identifier' &&
+    callee.object.name === 'Promise' &&
+    ['all', 'race'].includes(nameOf(callee) ?? '');
+  const [list] = call.arguments;
+  let inner: TSESTree.Node | undefined = list;
+  while (inner?.type === 'TSAsExpression') inner = inner.expression;
+  return isList && inner?.type === 'ArrayExpression'
+    ? inner.elements.filter((element) => element !== null)
+    : undefined;
+}
+
+/** The calls whose rejection becomes the rejection of `node`. Nested awaits are visited on their own. */
+function rejectingCalls(node: TSESTree.Node): TSESTree.CallExpression[] {
+  switch (node.type) {
+    case 'CallExpression':
+      return promiseListElements(node)?.flatMap(rejectingCalls) ?? [node];
+    case 'ConditionalExpression':
+      return [node.consequent, node.alternate].flatMap(rejectingCalls);
+    case 'LogicalExpression':
+      return [node.left, node.right].flatMap(rejectingCalls);
+    case 'TSAsExpression':
+    case 'TSNonNullExpression':
+    case 'TSSatisfiesExpression':
+    case 'ChainExpression':
+      return rejectingCalls(node.expression);
+    default:
+      return [];
   }
-  return [...tagSet];
 }
 
 /**
@@ -56,15 +98,15 @@ export const throwTypeMismatch = createRule({
     type: 'problem',
     docs: {
       description:
-        'Ensures throw statements inside functions with TypedPromise return types throw errors that match the declared error type.',
+        'Ensures a function that declares the errors it throws does not throw others.',
     },
     messages: {
       mismatch:
-        'Thrown error "{{thrownTag}}" does not match declared return type which expects [{{declaredTags}}].',
+        'Thrown error "{{thrownTag}}" is not one of the errors this function declares: [{{declaredTags}}].',
       undeclaredThrow:
-        'Function declares TypedPromise error type [{{declaredTags}}] but this throw statement could not be verified. Consider using a typed error factory.',
+        'Function declares that it throws [{{declaredTags}}] but this throw statement could not be verified. Consider using a typed error factory.',
       transitiveError:
-        '{{calleeName}}() can throw [{{undeclaredTags}}] which are not declared in this function\'s TypedPromise [{{declaredTags}}]. These errors will propagate silently.',
+        '{{calleeName}}() can throw [{{undeclaredTags}}] which are not declared in this function\'s errors [{{declaredTags}}]. Declare or catch them.',
     },
     schema: [],
   },
@@ -79,80 +121,88 @@ export const throwTypeMismatch = createRule({
       return {};
     }
 
-    /**
-     * Find the enclosing function for a node, get its declared error tags.
-     */
-    function getEnclosingFunctionErrorTags(
-      node: TSESTree.Node,
-    ): string[] | undefined {
-      let current: TSESTree.Node | undefined = node.parent;
-      while (current) {
-        if (
-          current.type === 'FunctionDeclaration' ||
-          current.type === 'FunctionExpression' ||
-          current.type === 'ArrowFunctionExpression'
-        ) {
-          const tsNode = services.esTreeNodeToTSNodeMap.get(current);
+    /** The error tags the function around `node` declares, if it declares any. */
+    function getEnclosingFunctionErrorTags(node: TSESTree.Node): string[] | undefined {
+      let current: TSESTree.Node | undefined = node;
+      while (current && !isFunction(current)) current = current.parent;
+      if (!current) return undefined;
 
-          // For arrow/function expressions assigned to typed variables, resolve
-          // the variable's function type and extract error tags from its return type
-          if (current.parent?.type === 'VariableDeclarator') {
-            const varNode = services.esTreeNodeToTSNodeMap.get(current.parent);
-            const varType = checker.getTypeAtLocation(varNode);
-            const callSigs = varType.getCallSignatures();
-            if (callSigs.length > 0) {
-              const tagSet = new Set<string>();
-              for (const sig of callSigs) {
-                const returnType = checker.getReturnTypeOfSignature(sig);
-                for (const tag of extractErrorTagsFromType(checker, returnType)) {
-                  tagSet.add(tag);
-                }
-              }
-              const tags = [...tagSet];
-              if (tags.length > 0) return tags;
-            }
-          }
+      const fn = services.esTreeNodeToTSNodeMap.get(current);
+      const { parent } = current;
+      const types: (ts.Type | undefined)[] = [];
 
-          // Direct function declaration
-          const tags = getDeclaredErrorTags(checker, tsNode);
-          if (tags.length > 0) return tags;
-
-          return undefined;
-        }
-        current = current.parent;
+      // throws(Errors, async () => …) declares them on what it returns
+      if (parent?.type === 'CallExpression' && nameOf(parent.callee) === 'throws') {
+        types.push(checker.getTypeAtLocation(services.esTreeNodeToTSNodeMap.get(parent)));
       }
-      return undefined;
+      // The type expected here, e.g. of a variable or a class property
+      if (ts.isExpression(fn)) types.push(checker.getContextualType(fn));
+      types.push(checker.getTypeAtLocation(fn));
+
+      return types
+        .map((type) => (type ? getDeclaredErrorTags(checker, type) : []))
+        .find((tags) => tags.length > 0);
     }
 
-    /**
-     * Extract error tags from the return type of a called function/expression.
-     * Used to detect transitive error propagation through await calls.
-     */
-    function getCalleeErrorTags(callExpr: TSESTree.CallExpression): string[] {
-      const tsCallExpr = services.esTreeNodeToTSNodeMap.get(callExpr);
-      if (!tsCallExpr) return [];
-
-      // Get the callee's type and resolve its call signature
-      const callee = ts.isCallExpression(tsCallExpr) ? tsCallExpr.expression : undefined;
-      if (!callee) return [];
-
-      const calleeType = checker.getTypeAtLocation(callee);
-      const callSigs = calleeType.getCallSignatures();
-      if (callSigs.length === 0) return [];
-
-      const tagSet = new Set<string>();
-      for (const sig of callSigs) {
-        const returnType = checker.getReturnTypeOfSignature(sig);
-        for (const tag of extractErrorTagsFromType(checker, returnType)) {
-          tagSet.add(tag);
+    /** Whether an error with this tag, thrown at `node`, is dealt with inside the same function. */
+    function isCaught(node: TSESTree.Node, tag: string): boolean {
+      let child = node;
+      while (child.parent && !isFunction(child)) {
+        const { parent } = child;
+        if (parent.type === 'TryStatement' && parent.block === child && parent.handler) {
+          const { rethrows, testedTags } = analyzeCatch(
+            parent.handler,
+            context.sourceCode.visitorKeys,
+            checker,
+            (n) => services.esTreeNodeToTSNodeMap.get(n),
+          );
+          if (!rethrows || testedTags.has(tag)) return true;
         }
+        child = parent;
       }
-      return [...tagSet];
+      return false;
+    }
+
+    /** The overload being called, or every overload if an `any` argument could match them all. */
+    function calledSignatures(call: ts.CallExpression): readonly ts.Signature[] {
+      const isAny = (arg: ts.Expression): boolean =>
+        (checker.getTypeAtLocation(arg).flags & ts.TypeFlags.Any) !== 0;
+      if (call.arguments.some(isAny)) {
+        return checker.getTypeAtLocation(call.expression).getCallSignatures();
+      }
+      const signature = checker.getResolvedSignature(call);
+      return signature ? [signature] : [];
+    }
+
+    /** `at` is where the error surfaces, or `undefined` if no catch in this function can see it. */
+    function checkCall(call: TSESTree.CallExpression, at?: TSESTree.Node): void {
+      const declaredTags = getEnclosingFunctionErrorTags(call);
+      if (!declaredTags) return;
+
+      const undeclaredTags = [
+        ...new Set(
+          calledSignatures(services.esTreeNodeToTSNodeMap.get(call)).flatMap((signature) =>
+            extractThrownTags(checker, checker.getReturnTypeOfSignature(signature)),
+          ),
+        ),
+      ].filter((tag) => !declaredTags.includes(tag) && !(at && isCaught(at, tag)));
+
+      if (undeclaredTags.length > 0) {
+        context.report({
+          node: call,
+          messageId: 'transitiveError',
+          data: {
+            calleeName: nameOf(call.callee) ?? 'callee',
+            undeclaredTags: undeclaredTags.join(', '),
+            declaredTags: declaredTags.join(', '),
+          },
+        });
+      }
     }
 
     return {
       ThrowStatement(node: TSESTree.ThrowStatement) {
-        if (!node.argument) return;
+        if (!node.argument || isRethrow(node)) return;
 
         const declaredTags = getEnclosingFunctionErrorTags(node);
         if (!declaredTags || declaredTags.length === 0) return;
@@ -164,7 +214,7 @@ export const throwTypeMismatch = createRule({
 
         if (thrownTag) {
           // Known tag — check if it matches declared tags
-          if (!declaredTags.includes(thrownTag)) {
+          if (!declaredTags.includes(thrownTag) && !isCaught(node, thrownTag)) {
             context.report({
               node: node.argument,
               messageId: 'mismatch',
@@ -194,44 +244,20 @@ export const throwTypeMismatch = createRule({
         }
       },
 
-      /**
-       * Check await expressions that call functions with TypedPromise return types.
-       * If the callee declares error types not in the enclosing function's TypedPromise,
-       * report them — the errors will propagate silently.
-       */
+      // Errors of awaited and returned calls propagate to the caller of this function
+
       AwaitExpression(node: TSESTree.AwaitExpression) {
-        if (node.argument.type !== 'CallExpression') return;
+        for (const call of rejectingCalls(node.argument)) checkCall(call, node);
+      },
 
-        const declaredTags = getEnclosingFunctionErrorTags(node);
-        if (!declaredTags || declaredTags.length === 0) return;
+      // A promise returned without await is not caught by a surrounding try
+      ReturnStatement(node: TSESTree.ReturnStatement) {
+        if (node.argument) for (const call of rejectingCalls(node.argument)) checkCall(call);
+      },
 
-        const calleeErrorTags = getCalleeErrorTags(node.argument);
-        if (calleeErrorTags.length === 0) return;
-
-        const undeclaredTags = calleeErrorTags.filter(
-          (tag) => !declaredTags.includes(tag),
-        );
-
-        if (undeclaredTags.length > 0) {
-          // Get a readable name for the callee
-          const callee = node.argument.callee;
-          const calleeName =
-            callee.type === 'Identifier'
-              ? callee.name
-              : callee.type === 'MemberExpression' && callee.property.type === 'Identifier'
-                ? callee.property.name
-                : 'callee';
-
-          context.report({
-            node: node.argument,
-            messageId: 'transitiveError',
-            data: {
-              calleeName,
-              undeclaredTags: undeclaredTags.join(', '),
-              declaredTags: declaredTags.join(', '),
-            },
-          });
-        }
+      ArrowFunctionExpression(node: TSESTree.ArrowFunctionExpression) {
+        if (node.body.type === 'BlockStatement') return;
+        for (const call of rejectingCalls(node.body)) checkCall(call);
       },
     };
   },

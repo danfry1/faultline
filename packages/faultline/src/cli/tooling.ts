@@ -887,8 +887,8 @@ function _extractErrorTagsFromType(checker: ts.TypeChecker, type: ts.Type): stri
 /**
  * Extracts error tags from a function call's return type.
  *
- * Handles: TypedPromise<T, E>, Promise<Result<T, E>>, Result<T, E>
- * Returns the error tags from the E position.
+ * Only a TypedPromise rejects with its errors. A function returning a Result does
+ * not throw them, and a factory only counts where its error is thrown.
  */
 function extractErrorTagsFromCallReturnType(
   checker: ts.TypeChecker,
@@ -899,12 +899,13 @@ function extractErrorTagsFromCallReturnType(
 
   const returnType = checker.getReturnTypeOfSignature(signature);
 
-  // For TypedPromise<T, E> — the error type E is embedded in the Promise-like type.
-  // For Result<T, E> — E is the second type argument.
-  // We look for any type in the structure that has _tag.
-  //
-  // Strategy: recursively search all type arguments for types that have _tag.
-  // This is more robust than string parsing.
+  const isTypedPromise = returnType.getSymbol()?.getName() === 'TypedPromise';
+  const thrown = isTypedPromise
+    ? checker.getTypeArguments(returnType as ts.TypeReference)[1]
+    : ts.isThrowStatement(callExpr.parent)
+      ? returnType
+      : undefined;
+  if (!thrown) return [];
 
   const tags: string[] = [];
 
@@ -946,7 +947,7 @@ function extractErrorTagsFromCallReturnType(
     }
   }
 
-  visitType(returnType, 0);
+  visitType(thrown, 0);
 
   // Filter out 'ok' and 'err' — these are Result discriminants, not error tags
   const errorTags = tags.filter((tag) => tag !== 'ok' && tag !== 'err');
@@ -1059,7 +1060,7 @@ function findNarrowErrorCalls(catchBlock: ts.Block): ts.CallExpression[] {
  *
  * For each try/catch block:
  * 1. Collects all function calls in the try block
- * 2. Extracts error tags from their return types (TypedPromise, Result)
+ * 2. Extracts error tags from their return types (TypedPromise)
  * 3. Finds narrowError() calls in the catch block
  * 4. Compares: are all error tags covered by the narrowError sources?
  * 5. Emits diagnostics for any gaps

@@ -63,6 +63,20 @@ export function extractErrorTagsFromType(
 }
 
 /**
+ * Error tags a call with this return type can throw or reject with. Only a
+ * TypedPromise does: a function that returns a Result does not throw its errors.
+ */
+export function extractThrownTags(checker: ts.TypeChecker, returnType: ts.Type): string[] {
+  const members = returnType.isUnion() ? returnType.types : [returnType];
+  const tags = members.flatMap((member) => {
+    if (member.getSymbol()?.getName() !== 'TypedPromise') return [];
+    const [, errors] = checker.getTypeArguments(member as ts.TypeReference);
+    return errors ? extractErrorTagsFromType(checker, errors) : [];
+  });
+  return [...new Set(tags)];
+}
+
+/**
  * Finds the ErrorOutput phantom type property on a type.
  *
  * The property key is `Symbol.for('faultline.error-output')`. TypeScript represents

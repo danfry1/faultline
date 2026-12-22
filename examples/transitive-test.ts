@@ -1,4 +1,4 @@
-import { defineErrors, type TypedPromise, type Infer } from 'faultline';
+import { defineErrors, throws } from 'faultline';
 
 const UserErrors = defineErrors('User', {
   NotFound: {
@@ -14,20 +14,14 @@ const PaymentErrors = defineErrors('Payment', {
   },
 });
 
-const chargeCard: (id: string) => TypedPromise<
-  boolean,
-  Infer<typeof PaymentErrors.Declined> | Infer<typeof UserErrors.NotFound>
-> = async (id) => {
+const chargeCard = throws([PaymentErrors.Declined, UserErrors.NotFound], async (id: string) => {
   if (id === 'broke') throw PaymentErrors.Declined({ reason: 'insufficient funds' });
   if (id === 'missing') throw UserErrors.NotFound({ userId: id });
   return true;
-};
+});
 
-const getUser: (id: string) => TypedPromise<
-  { id: string; name: string },
-  Infer<typeof UserErrors.NotFound>
-> = async (id) => {
+const getUser = throws(UserErrors.NotFound, async (id: string) => {
   await chargeCard(id);
   if (id === 'missing') throw UserErrors.NotFound({ userId: id });
   return { id, name: 'Alice' };
-};
+});

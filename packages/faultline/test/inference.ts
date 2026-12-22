@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fromProblemDetails, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fromProblemDetails, throws, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -355,3 +355,21 @@ export function reply(result: Result<unknown, AppError>): number {
   return result.match({ ok: () => 200, _: (error) => toProblemDetails(error).status });
 }
 reply(load(1));
+
+// === throws ===
+const findThing = throws([Errors.A, Errors.B], async (id: string, limit?: number) => ({ id, limit }));
+const identity = throws(Errors, async <T>(value: T) => value);
+const throwsChain = findThing('1').then((thing) => thing.id).finally(() => {});
+export type _throws = [
+  Expect<Equal<typeof findThing, (id: string, limit?: number) => TypedPromise<{ id: string; limit: number | undefined }, A | B>>>,
+  Expect<Equal<typeof throwsChain, TypedPromise<string, A | B>>>,
+  Expect<Equal<Awaited<ReturnType<typeof findThing>>['id'], string>>,
+];
+export const kept: Promise<number> = identity(1);
+export const asPromise: Promise<{ id: string }> = findThing('1');
+void findThing('1').catch((e) => (isErrorTag(e, Errors.B) ? e.data.id : e.message));
+export const handledBoth: Promise<string | number> = findThing('1').then((t) => t.id, (e) => e.message.length);
+// @ts-expect-error a synchronous function throws before there is a promise
+throws(Errors.A, () => 1);
+// @ts-expect-error not an error definition
+throws({}, async () => 1);

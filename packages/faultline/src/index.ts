@@ -75,7 +75,7 @@ export type {
   AttemptOptions,
 } from './attempt';
 
-export { narrowError, isErrorTag, typedAsync } from './typed-promise';
+export { narrowError, isErrorTag, throws } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
 
 export { fromProblemDetails, toProblemDetails } from './problem-details';

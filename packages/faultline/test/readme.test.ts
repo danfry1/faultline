@@ -46,6 +46,7 @@ declare function validateEmail(email: string): Result<string, Infer<typeof UserE
 declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;
 declare function isUniqueViolation(thrown: unknown): boolean;
+declare function createProfile(userId: string): Promise<User>;
 declare function respondWith(error: AppError): void;
 declare function logUnmappedError(error: AppError): void;
 declare const logger: { error(entry: unknown): void };
