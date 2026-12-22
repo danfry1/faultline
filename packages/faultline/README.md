@@ -688,10 +688,10 @@ npx faultline check                 # problems only; fails CI if there are error
 ```
 Booking errors.ts
   SoldOut  409  clients see seatsLeft
-    created  openStore.hold (store.ts:29)
-    reaches  openStore.reserve, book, createBooking
-    handled  submit (client.ts:22)
-    ends in  serve
+    created     openStore.hold (store.ts:29)
+    reaches     openStore.reserve, book, createBooking
+    handled     submit (client.ts:24)
+    ends in     serve
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
