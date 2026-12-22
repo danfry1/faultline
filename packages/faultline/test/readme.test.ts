@@ -90,7 +90,7 @@ declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>
 `;
 
 const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'StandardSchema', 'TypedPromise'];
-const HEADER = `import { expectErr, expectErrTag, expectOk } from 'faultline/test';
+const HEADER = `import { expectErr, expectErrTag, expectOk, expectThrown } from 'faultline/test';
 import { ${Object.keys(faultline).join(', ')} } from 'faultline';
 import type { ${TYPES.join(', ')} } from 'faultline';`;
 
