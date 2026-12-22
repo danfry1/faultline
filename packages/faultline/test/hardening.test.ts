@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, test } from 'bun:test';
 import {
   all, configureErrors, defineBoundary, defineErrors, deserializeError, err,
-  fromUnknown, getFactoryMeta, isAppError, match, ok, resetErrorConfig, serializeError,
+  fromUnknown, getFactoryMeta, isAppError, ok, resetErrorConfig, serializeError,
   type AppError, type Result,
 } from '../src/index';
 
@@ -138,15 +138,15 @@ describe('untrusted input', () => {
     const error = revive({ ...envelope, _tag });
     const result = err(error) as Result<string, AppError>;
 
-    expect(match(result, { ok: () => 'ok', _: () => 'wildcard' })).toBe('wildcard');
+    expect(result.match({ ok: () => 'ok', _: () => 'wildcard' })).toBe('wildcard');
     expect(defineBoundary({ name: 'b', from: Errors, map: {} as never }).try(error as never)._type).toBe('err');
   });
 
   test('an unhandled tag keeps the original error as the cause', () => {
     const error = Errors.Plain();
-    expect(() => match(err(error) as Result<never, AppError>, { ok: () => 1 } as never)).toThrow('T.Plain');
+    expect(() => (err(error) as Result<never, AppError>).match({ ok: () => 1 } as never)).toThrow('T.Plain');
     try {
-      match(err(error) as Result<never, AppError>, { ok: () => 1 } as never);
+      (err(error) as Result<never, AppError>).match({ ok: () => 1 } as never);
     } catch (thrown) {
       expect((thrown as Error).cause).toBe(error);
     }

@@ -2,7 +2,7 @@
 "faultline": minor
 ---
 
-`Result` methods and helpers now infer every error of a function that returns several `err(…)` values without a return annotation. Previously `.match()`, `match()`, `.andThen()` and similar failed to compile on such a function. `match` handlers may also return different types.
+`Result` methods and helpers now infer every error of a function that returns several `err(…)` values without a return annotation. Previously `.match()`, `.andThen()` and similar failed to compile on such a function. `.match()` handlers may also return different types.
 
 Also corrected in the types:
 
@@ -12,4 +12,4 @@ Also corrected in the types:
 - `match` on a plain `AppError`, whose tag can be anything, requires a `_` handler.
 - `defineBoundary` checks that handlers return an error of `to`, and rejects unknown tags in `map`.
 - `message` functions with no parameter, an optional parameter or an `any` parameter produce callable factories.
-- Explicit type arguments on `Result` methods, `match()`, `isOk()`, `isErr()` and `isErrTag()` need updating. Inferred calls are unaffected.
+- Explicit type arguments on `Result` methods, `isOk()` and `isErr()` need updating. Inferred calls are unaffected.

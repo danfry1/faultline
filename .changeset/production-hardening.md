@@ -25,4 +25,4 @@ Serialization fixes:
 - Native cause chains, `code` and `AggregateError` members are kept, and combined errors keep the full detail of each member.
 - `deserializeError` returns a `Result` for malformed `context` and very deep causes instead of throwing.
 
-`match()` and boundaries no longer let a deserialized tag such as `ok` or `constructor` select a handler, and an error whose `message` function throws keeps its tag. A boundary handler that throws produces `System.BoundaryViolation`, so `boundary.try()` never throws.
+`.match()` and boundaries no longer let a deserialized tag such as `ok` or `constructor` select a handler, and an error whose `message` function throws keeps its tag. A boundary handler that throws produces `System.BoundaryViolation`, so `boundary.try()` never throws.

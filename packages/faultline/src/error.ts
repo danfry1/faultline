@@ -8,6 +8,7 @@ import {
   safeString,
   toJsonSafe,
 } from './redaction';
+import type { ExposedFields } from './expose';
 import type { ErrorSerializer, SerializeBudget } from './redaction';
 
 export interface ContextFrame {
@@ -60,23 +61,25 @@ export interface AppError<
   Tag extends string = string,
   Code extends string = string,
   Data = unknown,
+  Status extends number | undefined = number | undefined,
 > extends Error {
   readonly _tag: Tag;
   readonly code: Code;
   readonly data: Data;
-  readonly status?: number;
+  /** Exactly as defined, e.g. `404`. */
+  readonly status?: Status;
   readonly context: readonly ContextFrame[];
   readonly cause?: unknown;
   /**
    * Returns a new AppError with the given cause. Each call allocates a new error instance.
    * For hot paths, consider building the error with cause at creation time via the factory.
    */
-  withCause(cause: unknown): AppError<Tag, Code, Data>;
+  withCause(cause: unknown): AppError<Tag, Code, Data, Status>;
   /**
    * Returns a new AppError with an additional context frame. Each call allocates a new error instance.
    * Chain multiple context additions before error creation when possible.
    */
-  withContext(frame: ContextFrame): AppError<Tag, Code, Data>;
+  withContext(frame: ContextFrame): AppError<Tag, Code, Data, Status>;
   /**
    * For logs and trusted services: includes `data`, `context` and causes. Use `toProblemDetails`
    * for clients. `data` is `unknown` because serializing changes it, e.g. a Date becomes a string.
@@ -98,9 +101,12 @@ export interface AppErrorInit<
   readonly cause?: unknown;
   readonly name?: string;
   readonly stack?: string;
+  /** The `data` fields a client may see, and how it checks them. */
+  readonly expose?: ExposedFields;
 }
 
 export const APP_ERROR_SYMBOL = Symbol.for('faultline.app-error');
+const EXPOSE_SYMBOL = Symbol.for('faultline.expose');
 export const ERROR_FACTORY_META = Symbol.for('faultline.error-factory-meta');
 export const ERROR_GROUP_META = Symbol.for('faultline.error-group-meta');
 export const BOUNDARY_META = Symbol.for('faultline.boundary-meta');
@@ -109,6 +115,7 @@ export interface ErrorFactoryRuntimeMeta {
   readonly tag: string;
   readonly code: string;
   readonly status?: number;
+  readonly expose?: ExposedFields;
 }
 
 export interface ErrorGroupRuntimeMeta {
@@ -284,6 +291,10 @@ class DefinedAppError<
     this.data = init.data;
     this.status = init.status;
     this.context = normalizeContext(init.context);
+    if (init.expose) {
+      // Hidden, so it does not appear when an error is logged or compared
+      Object.defineProperty(this, EXPOSE_SYMBOL, { value: init.expose });
+    }
   }
 
   withCause(cause: unknown): AppError<Tag, Code, Data> {
@@ -297,6 +308,7 @@ class DefinedAppError<
       cause,
       name: this.name,
       stack: this.stack,
+      expose: exposedFields(this),
     });
   }
 
@@ -311,6 +323,7 @@ class DefinedAppError<
       cause: this.cause,
       name: this.name,
       stack: this.stack,
+      expose: exposedFields(this),
     });
   }
 
@@ -396,6 +409,11 @@ export function createAppError<
   }
 
   return error;
+}
+
+/** @internal The `data` fields of this error that a client may see. */
+export function exposedFields(error: AppError): ExposedFields | undefined {
+  return (error as { readonly [EXPOSE_SYMBOL]?: ExposedFields })[EXPOSE_SYMBOL];
 }
 
 /** Returns `true` if the value is an AppError instance. */

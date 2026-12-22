@@ -22,7 +22,7 @@ var codeTypes = new Set([
 
 var codeFaultline = new Set([
   'defineErrors', 'defineError', 'defineBoundary', 'configureErrors',
-  'ok', 'err', 'isOk', 'isErr', 'isErrTag', 'match', 'catchTag',
+  'ok', 'err', 'isOk', 'isErr', 'match', 'catchTag',
   'all', 'attempt', 'attemptAsync', 'gen', 'fromUnknown', 'narrowError',
   'isAppError', 'isErrorTag', 'typedAsync',
   'serializeError', 'deserializeError', 'serializeResult', 'deserializeResult',
