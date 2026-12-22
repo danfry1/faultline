@@ -1,5 +1,5 @@
 import { expect, test } from 'bun:test';
-import { all, defineErrors, err, fromErrorResponse, isErr, toErrorResponse } from '../src/index';
+import { all, defineErrors, err, fromErrorResponse, isErr, ok, toErrorResponse, toResponse, type Result } from '../src/index';
 
 const Errors = defineErrors('Stock', {
   Low: { status: 409, message: (d: { left: number; cost: number }) => `${d.left} left`, expose: { left: 'number' } },
@@ -46,4 +46,29 @@ test('a lost connection does not reject', async () => {
   const lost = new Error('socket closed');
   const error = await fromErrorResponse({ status: 500, text: () => Promise.reject(lost) }, Errors);
   expect(error).toMatchObject({ _tag: 'System.Unexpected', data: { status: 500 }, cause: lost });
+});
+
+test('a Result is sent as its value or its error', async () => {
+  const created = toResponse(ok({ id: 1 }), { status: 201, headers: { location: '/stock/1' } });
+  expect([created.status, created.headers.get('location'), created.headers.get('content-type')]).toEqual([201, '/stock/1', 'application/json']);
+  expect(await created.json()).toEqual({ id: 1 });
+
+  const low: Result<number, ReturnType<typeof Errors.Low>> = err(Errors.Low({ left: 2, cost: 9 }));
+  const failed = toResponse(low, { status: 201, headers: { 'cache-control': 'max-age=60' }, instance: '/stock/1' });
+  expect(failed.status).toBe(409);
+  expect(failed.headers.get('cache-control')).toBeNull();
+  expect(await failed.clone().json()).toMatchObject({ instance: '/stock/1' });
+  expect(await fromErrorResponse(failed, Errors)).toMatchObject({ _tag: 'Stock.Low', data: { left: 2 } });
+});
+
+test('values without JSON of their own', async () => {
+  const empty = toResponse(ok(undefined));
+  expect([empty.status, empty.headers.get('content-type'), await empty.text()]).toEqual([204, null, '']);
+  expect(toResponse(ok(undefined), { status: 202 }).status).toBe(202);
+  for (const value of [null, 0, '', false]) expect(await toResponse(ok(value)).json()).toBe(value);
+
+  const file = new Response('a,b', { headers: { 'content-type': 'text/csv' } });
+  expect(toResponse(ok(file))).toBe(file);
+  const text = toResponse(ok([1]), { headers: { 'Content-Type': 'application/vnd.stock+json' } });
+  expect(text.headers.get('content-type')).toBe('application/vnd.stock+json');
 });

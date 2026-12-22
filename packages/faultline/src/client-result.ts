@@ -52,7 +52,7 @@ type ListsEvery<E, S> = [Exclude<VisibleTags<E>, ReceivedError<S>['_tag']>] exte
  * ```
  */
 export function toClientResult<R extends AnyResult>(
-  result: R & RequireStatus<ResultError<R>>,
+  result: RequireStatus<ResultError<R>, R>,
   options?: ProblemDetailsOptions,
 ): ClientResult<ResultValue<R>, ResultError<R>>;
 export function toClientResult(

@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, toResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, narrowError, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -553,3 +553,5 @@ export const genericAsync = <T>(fn: () => Promise<T>) =>
 declare const maybeAsync: () => number | Promise<number>;
 // @ts-expect-error one of the two could reject
 attempt(maybeAsync);
+export const genericResponse = <T, E extends AppError>(result: Result<T, E>) => toResponse(result);
+export const genericClientResult = <T, E extends AppError>(result: Result<T, E>) => toClientResult(result);

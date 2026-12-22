@@ -48,7 +48,7 @@ export const noLeakedError = createRule({
       leakedError:
         'This sends the error to the client with its data, context and causes. Send toErrorResponse(error) or toProblemDetails(error) instead.',
       leakedResult:
-        'This sends the Result to the client, and an error in it with its data, context and causes. Send its value, or toErrorResponse(result.error).',
+        'This sends the Result to the client, and an error in it with its data, context and causes. Return toResponse(result), or send its value.',
     },
     schema: [],
   },

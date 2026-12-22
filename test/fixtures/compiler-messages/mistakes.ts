@@ -1,8 +1,8 @@
-// Common mistakes. The compiler's message for each has to contain the text above it.
+// Common mistakes. The compiler's message for each has to end in a line with the text above it.
 // Checked by packages/faultline/test/compiler-messages.test.ts.
 import {
   attempt, defineBoundary, defineErrors, err, fromClientResult, gen, narrowError, ok, retry, toClientResult,
-  toErrorResponse, transaction,
+  toErrorResponse, toResponse, transaction,
 } from 'faultline';
 
 const UserErrors = defineErrors('User', {
@@ -34,6 +34,12 @@ gen(function* () { const u: unknown = yield user; return u; });
 
 //! 'add a status to the definition of': "Cart.Lost"
 toErrorResponse(CartErrors.Lost());
+
+//! 'add a status to the definition of': "Cart.Lost"
+toResponse(Math.random() > 0.5 ? user : err(CartErrors.Lost()));
+
+//! 'add a status to the definition of': "Cart.Lost"
+toErrorResponse(Math.random() > 0.5 ? CartErrors.Empty() : CartErrors.Lost());
 
 //! 'this is a Result: pass its .error'
 toErrorResponse(user);
