@@ -1,5 +1,9 @@
 [install]
 peer = false
+# Two TypeScript versions are installed: 5.9 as `typescript`, 7.1 as `@typescript/native`.
+# With peer links off, tools such as typescript-eslint load whichever one Bun hoists, so
+# hoist neither: they then find 5.9 in the root node_modules.
+hoistPattern = ["*", "!typescript"]
 # Supply-chain hardening: refuse npm package versions published more recently
 # than this threshold (in seconds). 604800 = 7 days. This is install-time
 # defense-in-depth; the primary one-week gate is the Dependabot cooldown
