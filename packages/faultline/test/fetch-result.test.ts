@@ -45,6 +45,41 @@ test('everything else is unexpected, with the status if there is one', async () 
   expect(await unexpected(Response.json({ no: 1 }), ItemSchema)).toMatchObject({ data: { detail: [{ message: 'no id' }] } });
 });
 
+test('keeps the status when the body cannot be read or checked', async () => {
+  const lost = new Error('reset');
+  const partial = () => new Response(new ReadableStream({
+    start(controller) {
+      controller.enqueue(new TextEncoder().encode('{"id"'));
+      controller.error(lost);
+    },
+  }));
+  expect(await fetchResult('/item', answer(partial()))).toMatchObject({ error: { data: { status: 200 }, cause: lost } });
+
+  const careless = (value: unknown): value is Item => typeof (value as Item).id === 'string';
+  const empty = await fetchResult('/item', { data: careless, ...answer(new Response('')) });
+  expect(empty).toMatchObject({ error: { data: { status: 200 }, cause: expect.any(TypeError) } });
+});
+
+test('keeps only the start of a page', async () => {
+  for (const status of [200, 502]) {
+    const result = await fetchResult('/item', answer(new Response('<p>'.repeat(10_000), { status })));
+    const { cause } = (result as unknown as { error: { cause: string } }).error;
+    expect(cause).toStartWith('<p><p>');
+    expect(cause.length).toBeLessThan(1_100);
+  }
+});
+
+test('a signal stops a response that has started', async () => {
+  for (const status of [200, 409]) {
+    using server = Bun.serve({
+      port: 0,
+      fetch: () => new Response(new ReadableStream({ start: (controller) => controller.enqueue('{"id"') }), { status }),
+    });
+    const result = await fetchResult(server.url, { errors: Errors, signal: AbortSignal.timeout(100) });
+    expect(result).toMatchObject({ _type: 'err', error: { _tag: 'System.Timeout' } });
+  }
+});
+
 test('a signal stops the request', async () => {
   const seen: unknown[] = [];
   const never = (_: unknown, init?: RequestInit) => {
