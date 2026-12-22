@@ -156,6 +156,18 @@ describe('faultline', () => {
     });
   });
 
+  test('finds errors that a route can send and its API docs leave out', () => {
+    const { problems } = overview(fixture('docs-app'));
+    // Nothing in `quiet.ts` is wrong, or certain to be
+    expect(problems.map(({ file, line, code, message }) => `${file}:${line} ${code} ${message}`)).toEqual([
+      'reported.ts:10 undocumented-error User.Banned can be sent by GET /inline/:id, but its API docs do not list it.',
+      'reported.ts:13 undocumented-error User.Banned can be sent by POST /named/:id, but its API docs do not list it.',
+      'reported.ts:18 undocumented-error User.Banned can be sent by DELETE /listed/:id, but its API docs do not list it.',
+      'reported.ts:22 undocumented-error System.Combined can be sent by POST /form, but its API docs do not have `{ combined: true }`.',
+    ]);
+    expect(faultline('check', fixture('docs-app')).exitCode).toBe(0);
+  });
+
   test('says where to start in a project without errors', () => {
     const empty = join(dist, 'empty');
     mkdirSync(empty, { recursive: true });

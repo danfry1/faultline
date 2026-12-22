@@ -157,4 +157,16 @@ Pass the errors that the route can send: a group, or a list such as `[SignupErro
 - **OpenAPI 3.0** needs `{ version: '3.0' }` if you use such a library. Everything else is the same in both versions.
 - **`extensions` are not included**, as they are made for each response.
 
+### Keep the documentation complete
+
+`errorResponses` describes the errors you give it. When a service starts to fail in a new way, `npx faultline check` tells you which routes can now send an error that their docs leave out:
+
+```
+routes.ts:12: warning: User.Banned can be sent by POST /signup, but its API docs do not list it.
+```
+
+It works for routes in Express, Hono and Fastify, whose docs use `errorResponses` and are either given to the route, or have the same method and path in `paths`. A status that you describe yourself counts as listed. If part of the docs cannot be read, such as a spread of generated ones, or two routes match, it says nothing.
+
+Errors of middleware for the whole app are not checked, and neither are ones that clients see as a plain 500.
+
 [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking) is a small app with a server, a database and a form that share one file of definitions.

@@ -23,6 +23,7 @@ type HonoHandler = (c: Context, next: () => Promise<void>) => Promise<Response |
 export declare class Hono {
   get(path: string, ...handlers: HonoHandler[]): this;
   post(path: string, ...handlers: HonoHandler[]): this;
+  delete(path: string, ...handlers: HonoHandler[]): this;
   on(method: string | string[], path: string, ...handlers: HonoHandler[]): this;
   use(...handlers: HonoHandler[]): this;
   use(path: string, ...handlers: HonoHandler[]): this;
@@ -42,3 +43,11 @@ export interface Fastify {
   setErrorHandler(handler: (error: Error & { statusCode?: number }, request: { url: string }, reply: Reply) => unknown): this;
 }
 export declare const fastify: () => Fastify;
+
+// What `@hono/zod-openapi` and `hono-openapi` add
+interface RouteConfig { method: string; path: string; responses: object }
+export declare const createRoute: <R extends RouteConfig>(route: R) => R;
+export declare class OpenAPIHono extends Hono {
+  openapi(route: RouteConfig, handler: HonoHandler): this;
+}
+export declare const describeRoute: (docs: { responses: object }) => HonoHandler;

@@ -1,6 +1,7 @@
 import * as path from 'node:path';
 import type * as TS from '@typescript/native/ast';
 import type { Checker, Type } from '@typescript/native/sync';
+import { covers, nodeId, objectsIn, type OperationDocs, pathShape, readDocs, readPathItem } from './api-docs';
 import { ts } from './compiler';
 import { openProject } from './project';
 import { type AppCall, type Framework, joinPaths, readAppCall } from './routes';
@@ -66,6 +67,7 @@ export interface Problem extends Location {
     | 'duplicate-code'
     | 'unused-error'
     | 'sent-without-status'
+    | 'undocumented-error'
     | 'boundary-missing-case'
     | 'boundary-unknown-source'
     | 'boundary-unknown-target';
@@ -377,7 +379,13 @@ export function analyzeProject(directory: string): Overview {
   const boundaries: BoundaryEntry[] = [];
   const rawThrows: RawThrow[] = [];
   const problems: Problem[] = [];
-  const appCalls: { call: AppCall; checker: Checker }[] = [];
+  const appCalls: { node: TS.CallExpression; call: AppCall; checker: Checker }[] = [];
+  /** The API docs of operations, by the object they are in. */
+  const docs = new Map<string, OperationDocs>();
+  /** The operations in the `paths` of a document. */
+  const pathItems: { method: string; path: string; id: string }[] = [];
+  /** Every route by its method and path, with its functions and the docs that it is given. */
+  const endpoints: { method: string; path: string; ids: readonly string[]; docs: readonly string[] }[] = [];
   /** Error handlers, and the app each is for. */
   const handlers: { framework: Framework; app: string | undefined; id: string }[] = [];
   /** The functions of routes, which the framework calls. */
@@ -435,8 +443,11 @@ export function analyzeProject(directory: string): Overview {
     }
     if (ts.isCallExpression(node)) {
       const appCall = readAppCall(node, checker);
-      if (appCall) appCalls.push({ call: appCall, checker });
+      if (appCall) appCalls.push({ node, call: appCall, checker });
     }
+    const operation = readDocs(node, checker, (source) => sourceTags(checker, source));
+    if (operation) docs.set(operation.id, operation);
+    pathItems.push(...readPathItem(node, checker));
     if (declaresFunction(node) && !isCallback(node)) addFunction(node, qualifiedName(node), checker);
     return undefined;
   });
@@ -594,10 +605,16 @@ export function analyzeProject(directory: string): Overview {
       return joinPaths(mount && prefixOf(mount.parent, [...seen, app]), mount?.path, base);
     };
 
-    for (const { call: { framework, app: target, does, method, path, given }, checker } of appCalls) {
+    for (const { node: call, call: { framework, app: target, does, method, path, given }, checker } of appCalls) {
       if (does === 'mount' || does === 'base path') continue;
       const app = appId(target, checker);
       const found = given.flatMap((argument) => functionsIn(argument, checker));
+      if (does === 'route' && path !== undefined) {
+        endpoints.push({
+          method: method ?? 'ALL', path: joinPaths(prefixOf(app), path), ids: found.map(({ id }) => id),
+          docs: call.arguments.flatMap((argument) => objectsIn(argument, checker)).map(nodeId),
+        });
+      }
       for (const [index, { node, id }] of found.entries()) {
         const where = path === undefined && !prefixOf(app) ? '' : ` ${joinPaths(prefixOf(app), path)}`;
         const isLast = index === found.length - 1;
@@ -816,6 +833,8 @@ export function analyzeProject(directory: string): Overview {
     if (route) route.entry.errors = unique([...route.entry.errors, ...(leaks.get(id) ?? [])]).sort();
   }
 
+  /** Tags of the errors that each function sends to clients. */
+  const sentTags = new Map<string, Set<string>>();
   for (const [id, { entry, callees, creates, gives, receives }] of functions) {
     const sent = new Set(gives.filter(({ to }) => sends(to)).flatMap(({ tags }) => tags));
     const failing = [...callees].filter((callee) => failuresOf(callee).length > 0);
@@ -826,7 +845,10 @@ export function analyzeProject(directory: string): Overview {
       if (tag === ANY_ERROR || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
       const error = errorEntry(tag);
       // What is left after `if (isErrorTag(…)) return` is not in the type of a caught error
-      if (sent.has(tag) || (sent.has(ANY_ERROR) && !isHandledIn(error, entry.name))) error.sentBy.push(entry.name);
+      if (sent.has(tag) || (sent.has(ANY_ERROR) && !isHandledIn(error, entry.name))) {
+        error.sentBy.push(entry.name);
+        sentTags.set(id, (sentTags.get(id) ?? new Set()).add(tag));
+      }
       else if (leaks.get(id)?.has(tag)) (routes.has(id) ? error.endsIn : error.undeclaredBy).push(entry.name);
       else if (!isHandledIn(error, entry.name) && gets.has(tag) && !(receives.size > 0 && forwards(id))) error.endsIn.push(entry.name);
     }
@@ -846,6 +868,45 @@ export function analyzeProject(directory: string): Overview {
     }
     if (error.createdAt.length === 0) {
       problems.push({ severity: 'warning', code: 'unused-error', message: `${tag} is defined but never created.`, ...definedAt });
+    }
+  }
+
+  reportUndocumented();
+
+  /** Compares what a route can send with its API docs, if `errorResponses` makes them. */
+  function reportUndocumented(): void {
+    const sentFrom = (id: string): string[] => {
+      const rejects = functions.get(id)?.rejects ?? new Set<string>();
+      const answered = [...functions].filter(([, { receives }]) => receives.has(id));
+      return [...(sentTags.get(id) ?? []), ...answered.flatMap(([handler]) => [...(sentTags.get(handler) ?? [])].filter((tag) => rejects.has(tag)))];
+    };
+    const documents = (endpoint: (typeof endpoints)[number]): OperationDocs[] => {
+      const given = endpoint.docs.flatMap((id) => docs.get(id) ?? []);
+      if (given.length > 0) return given;
+      const isSame = (method: string, path: string): boolean =>
+        endpoint.method.split('|').includes(method) && pathShape(path) === pathShape(endpoint.path);
+      return pathItems
+        // Two apps in a project may have the same route, and it does not say which one it is for
+        .filter(({ method, path }) => isSame(method, path) && endpoints.filter((other) =>
+          other.method.split('|').includes(method) && pathShape(other.path) === pathShape(path)).length === 1)
+        .flatMap(({ id }) => docs.get(id) ?? []);
+    };
+    for (const endpoint of endpoints) {
+      const tags = unique(endpoint.ids.flatMap(sentFrom)).sort();
+      for (const operation of documents(endpoint)) {
+        const report = (tag: string, what: string): void => {
+          problems.push({
+            severity: 'warning', code: 'undocumented-error', ...locate(operation.node),
+            message: `${tag} can be sent by ${endpoint.method} ${endpoint.path}, but its API docs ${what}.`,
+          });
+        };
+        for (const tag of tags) {
+          // Anything without a status is a 500, which `errorResponses` always has
+          const status = errors.get(tag)?.status ?? 500;
+          if (tag === 'System.Combined' && !operation.combined) report(tag, 'do not have `{ combined: true }`');
+          else if (status !== 500 && !covers(operation, tag, status)) report(tag, 'do not list it');
+        }
+      }
     }
   }
 

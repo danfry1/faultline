@@ -1,0 +1,14 @@
+{
+  "compilerOptions": {
+    "target": "ES2022",
+    "module": "ESNext",
+    "moduleResolution": "Bundler",
+    "strict": true,
+    "skipLibCheck": true,
+    "paths": {
+      "faultline": ["../../../packages/faultline/src/index.ts"],
+      "faultline/openapi": ["../../../packages/faultline/src/openapi.ts"]
+    }
+  },
+  "include": ["./**/*.ts"]
+}

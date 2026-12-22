@@ -1,12 +1,13 @@
 import type * as TS from '@typescript/native/ast';
 import type { Checker } from '@typescript/native/sync';
+import { objectsIn } from './api-docs';
 import { ts } from './compiler';
 import { isFunctionLiteral, isText, property, unwrap } from './syntax';
 
 /** Frameworks that give the errors of a route to a handler. */
 export type Framework = 'express' | 'hono' | 'fastify';
 
-const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'all', 'on', 'use', 'route']);
+const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'all', 'on', 'use', 'route', 'openapi']);
 const CANDIDATES = new Set([...ROUTE_METHODS, 'register', 'basePath', 'onError', 'setErrorHandler']);
 
 /** A call on an app or a router, before it is known what its arguments are. */
@@ -77,6 +78,14 @@ export function readAppCall(call: TS.CallExpression, checker: Checker): AppCall 
   if (name === 'register') {
     const prefix = property(second, 'prefix');
     return framework === 'fastify' ? { framework, app, does: 'mount', path: pathText(prefix), given: [first] } : undefined;
+  }
+  if (name === 'openapi') {
+    // `app.openapi(createRoute({ method, path, responses }), handler)` in @hono/zod-openapi
+    const [route] = objectsIn(first, checker);
+    const path = pathText(property(route, 'path'))?.replace(/\{(\w+)\}/g, ':$1');
+    return framework === 'hono' && path && second
+      ? { framework, app, does: 'route', method: methodText(property(route, 'method')), path, given: args.slice(1) }
+      : undefined;
   }
   if (name === 'route') {
     if (framework === 'fastify') {
