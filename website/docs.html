@@ -1150,6 +1150,10 @@ function getUser(id: string): Promise<User> {
               <td>Runs steps that return Results; <code>yield*</code> unwraps a value or stops at the first error</td>
             </tr>
             <tr>
+              <td><code>transaction((settle) =&gt; …)</code></td>
+              <td>Runs a database transaction that rolls back when its work returns an error</td>
+            </tr>
+            <tr>
               <td><code>fromUnknown(thrown, options?)</code></td>
               <td>Convert any thrown value to an <code>AppError</code></td>
             </tr>

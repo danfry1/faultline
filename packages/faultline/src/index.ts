@@ -66,6 +66,9 @@ export type {
 
 export { gen } from './gen';
 
+export { transaction } from './transaction';
+export type { Settle, Settled } from './transaction';
+
 export {
   attempt,
   attemptAsync,

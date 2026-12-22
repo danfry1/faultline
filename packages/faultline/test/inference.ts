@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fromProblemDetails, throws, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fromProblemDetails, throws, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -373,3 +373,43 @@ export const handledBoth: Promise<string | number> = findThing('1').then((t) => 
 throws(Errors.A, () => 1);
 // @ts-expect-error not an error definition
 throws({}, async () => 1);
+
+// === transaction ===
+interface Tx { insert(v: string): Promise<void> }
+// The shapes of drizzle, Prisma and a synchronous driver
+declare const drizzle: { transaction<T>(work: (tx: Tx) => Promise<T>, config?: { level: string }): Promise<T> };
+declare const prisma: {
+  $transaction<P extends Promise<unknown>[]>(list: [...P]): Promise<unknown[]>;
+  $transaction<T>(work: (tx: Tx) => Promise<T>, options?: { timeout?: number }): Promise<T>;
+};
+declare const sqlite: { transaction<A extends unknown[], T>(work: (...args: A) => T): (...args: A) => T };
+declare const syncDb: { transaction<T>(work: (tx: { get(): string }) => T): T };
+declare const cond: boolean;
+const viaDrizzle = transaction((settle) =>
+  drizzle.transaction(async (tx) => {
+    await tx.insert('a');
+    if (cond) return settle(err(Errors.A()));
+    return settle(ok(1));
+  }, { level: 'serializable' }),
+);
+const viaPrisma = transaction((settle) =>
+  prisma.$transaction((tx) => settle(gen(async function* () {
+    await tx.insert('a');
+    if (cond) return err(Errors.B({ id: '1' }));
+    return yield* load(1);
+  })), { timeout: 5 }),
+);
+const viaSqlite = transaction((settle) => sqlite.transaction(() => settle(cond ? err(Errors.A()) : ok(1)))());
+const viaSync = transaction((settle) => syncDb.transaction((tx) => settle(ok(tx.get()))));
+export type _transaction = [
+  Expect<Equal<ResultValueOf<Awaited<typeof viaDrizzle>>, number>>,
+  Expect<Equal<Tags<typeof viaDrizzle>, 'T.A'>>,
+  Expect<Equal<ResultValueOf<Awaited<typeof viaPrisma>>, number>>,
+  Expect<Equal<Tags<typeof viaPrisma>, 'T.A' | 'T.B'>>,
+  Expect<Equal<Tags<typeof viaSqlite>, 'T.A'>>,
+  Expect<Equal<ResultValueOf<typeof viaSync>, string>>,
+];
+// @ts-expect-error without settle, an err would commit
+transaction(() => drizzle.transaction(async () => (cond ? err(Errors.A()) : ok(1))));
+// @ts-expect-error one forgotten path is enough
+transaction((settle) => drizzle.transaction(async () => (cond ? err(Errors.A()) : settle(ok(1)))));

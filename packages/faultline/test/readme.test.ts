@@ -30,7 +30,14 @@ const SignupErrors = defineErrors('Signup', {
   InvalidField: { status: 422, message: (data: { field: 'email' | 'password'; problem: string }) => data.problem, expose: { field: ['email', 'password'], problem: 'string' } },
 });
 type UserError = Infer<typeof UserErrors>;
+interface Tx { insert(row: object): Promise<void> }
+interface Order { id: string }
+const OrderErrors = defineErrors('Order', { Invalid: { status: 422 } });
+const StockErrors = defineErrors('Stock', { OutOfStock: { status: 409 } });
+declare function createOrder(tx: Tx, cart: Cart): Promise<Result<Order, Infer<typeof OrderErrors.Invalid>>>;
+declare function takeStock(tx: Tx, cart: Cart): Promise<Result<void, Infer<typeof StockErrors.OutOfStock>>>;
 declare const db: {
+  transaction<T>(work: (tx: Tx) => Promise<T>): Promise<T>;
   get(id: string): User | undefined;
   users: {
     find(id: string): Promise<User | undefined>;
