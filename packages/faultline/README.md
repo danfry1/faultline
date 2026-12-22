@@ -372,6 +372,30 @@ const loaded = all(await Promise.all([findUser(userId), loadCart(cartId)]));
 
 **Exceptions are not errors.** A throw inside `gen`, or in a function passed to `.map()`, propagates like any other exception. Results are for failures you expect; a bug should still crash loudly. Wrap calls that throw in `attempt`.
 
+### Database Transactions
+
+A database rolls back when its callback **throws**. Returning an `err` is not a throw, so on its own it *commits* whatever was written before it. `transaction` closes that gap:
+
+```ts
+import { gen, transaction } from 'faultline';
+
+const placeOrder = (cart: Cart) =>
+  transaction((settle) =>
+    db.transaction((tx) =>
+      settle(
+        gen(async function* () {
+          const order = yield* await createOrder(tx, cart);
+          yield* await takeStock(tx, cart); // an error here undoes createOrder
+          return order;
+        }),
+      ),
+    ),
+  );
+// Promise<Result<Order, Order.Invalid | Stock.OutOfStock>>
+```
+
+Call your database library as usual, sync or async, and return `settle(result)` from its callback. If you forget `settle`, it does not compile. Exceptions, including a failed commit, propagate as usual.
+
 ### Error Boundaries
 
 Map domain errors to HTTP errors (or any other layer) with `defineBoundary`. The mapping is exhaustive — add a new domain error and the compiler tells you to add a handler.
@@ -660,6 +684,7 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 |---|---|
 | `gen(function* () { … })` | Run fallible steps in sequence; `yield*` unwraps or stops |
 | `flattenErrors(error)` | List the members of a combined error, or the error itself |
+| `transaction(run)` | Run a database transaction that rolls back on an err |
 | `all(results)` | Collect every value, or every error as `System.Combined` |
 
 ### Error Handling
