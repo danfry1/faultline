@@ -518,10 +518,11 @@ async function handler(request: Request): Promise<Response> {
 
 - **4xx errors** send their `message` and `code`, so write 4xx messages with the client in mind.
 - **5xx errors and unknown throws** send only a status and title.
+- **A 5xx message written for users** is sent when its definition has `expose`. `expose: {}` sends the message and code alone: `Updating: { status: 503, message: 'Back at 6pm', expose: {} }`.
 - **A forgotten status does not compile.** Passing a typed error defined without a `status` is a type error that names it. A `catch` variable is `unknown`, so there an error without a status is sent as a 500.
 - **`data`** is sent only for the fields a definition lists in `expose` (see below).
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
-- A combined error from `all()` lists each failure under `errors` when all of them are 4xx.
+- A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
 
 > **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes.
 
@@ -580,9 +581,9 @@ if (isErr(result)) {
 | `(v): v is Address => …` | Whatever your type guard accepts |
 | A [Standard Schema](https://standardschema.dev), such as `z.object({ … })` | Whatever the schema accepts. It must be synchronous |
 
-- **The compiler verifies `expose`.** It rejects unknown fields, a check that does not fit the field's type, a missing value in a list, and errors without a 4xx status. A `Date` arrives as a string, so it needs a schema that converts it back.
+- **The compiler verifies `expose`.** It rejects unknown fields, a check that does not fit the field's type, a missing value in a list, and errors without a 4xx or 5xx status. A `Date` arrives as a string, so it needs a schema that converts it back.
 - **The client type has only the exposed fields.** Reading `e.data.existingUserId` does not compile. Use `InferReceived<typeof SignupErrors>` to name the type.
-- **Anything unrecognized is `System.Unexpected`**: a 5xx, a proxy's HTML page, an error newer than the client, or a field that fails its check. The body is its `cause`.
+- **Anything unrecognized is `System.Unexpected`**: a 5xx without `expose`, a proxy's HTML page, an error newer than the client, or a field that fails its check. The body is its `cause`.
 
 Narrow received errors by `_tag`. `isErrorTag` and `narrowError` describe the full server-side `data`.
 

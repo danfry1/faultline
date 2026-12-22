@@ -72,6 +72,8 @@ export interface ErrorDefinitionZeroArg<
   readonly code?: Code;
   readonly status?: Status;
   readonly message?: string;
+  /** `{}` lets `toProblemDetails` send the code and message of a 5xx error. */
+  readonly expose?: Readonly<Record<string, never>>;
 }
 
 export interface ErrorDefinitionWithData<
@@ -85,7 +87,8 @@ export interface ErrorDefinitionWithData<
   readonly message: (data: Data) => string;
   /**
    * The `data` fields that `toProblemDetails` may send to a client, and how the
-   * client checks each one. None by default.
+   * client checks each one. None by default. On a 5xx error it also sends the
+   * code and message, which are otherwise hidden; `{}` sends only those.
    */
   readonly expose?: { readonly [K in Exposed]: ExposedFields[string] };
 }
@@ -163,23 +166,25 @@ type ErrorDefConstraint = {
   readonly expose?: ExposedFields;
 };
 
-/** Whether a status is a 4xx. A status only known as `number` is given the benefit of the doubt. */
-type IsClientStatus<Status> = number extends Status
+/** Whether a status is a 4xx or 5xx. One only known as `number` is given the benefit of the doubt. */
+type IsErrorStatus<Status> = number extends Status
   ? true
-  : `${Status & number}` extends `4${string}`
-    ? true
+  : [Status] extends [number]
+    ? `${Status}` extends `${4 | 5}${string}` ? true : false
     : false;
 
 /**
- * Checks `expose`: known fields, with a check that fits their type, on an error with a 4xx status.
- * Other errors never send their data.
+ * Checks `expose`: known fields, with a check that fits their type, on an error with a 4xx or 5xx
+ * status. Other errors are sent as a bare 500.
  */
 type CheckExpose<Def> = Def extends { readonly expose: infer Fields extends ExposedFields }
-  ? Def extends { readonly message: (data: infer Data) => string; readonly status: infer Status }
-    ? IsClientStatus<Status> extends true
+  ? IsErrorStatus<StatusOf<Def>> extends true
+    ? Def extends { readonly message: (data: infer Data) => string }
       ? { readonly expose: CheckedFields<NonNullable<Data>, Fields> }
-      : { readonly expose: 'expose needs a 4xx status' }
-    : { readonly expose: 'expose needs a 4xx status and a message that takes data' }
+      : [keyof Fields] extends [never]
+        ? unknown
+        : { readonly expose: 'exposed fields need a message that takes data' }
+    : { readonly expose: 'expose needs a 4xx or 5xx status' }
   : unknown;
 
 type ExposedOf<Def> = Def extends { readonly expose: infer Fields } ? keyof Fields & string : never;
@@ -341,6 +346,9 @@ function createFactory(definition: RuntimeDefinition): AnyErrorFactory {
  * check is `'string'`, `'number'`, `'boolean'`, an array of those (`'string[]'`),
  * the allowed values (`['asc', 'desc']`), a type guard, or a Standard Schema.
  * Add `?` for an optional field.
+ *
+ * The code and message of a 5xx error are hidden from clients unless it has
+ * `expose`. Use `expose: {}` for a message written for users that has no fields.
  *
  * @example
  * ```ts

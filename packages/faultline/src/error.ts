@@ -66,8 +66,8 @@ export interface AppError<
   readonly _tag: Tag;
   readonly code: Code;
   readonly data: Data;
-  /** Exactly as defined, e.g. `404`. */
-  readonly status?: Status;
+  /** Exactly as defined, e.g. `404`, or `undefined` if the definition has none. */
+  readonly status: Status;
   readonly context: readonly ContextFrame[];
   readonly cause?: unknown;
   /**
@@ -275,7 +275,7 @@ class DefinedAppError<
   readonly _tag: Tag;
   readonly code: Code;
   readonly data: Data;
-  readonly status?: number;
+  readonly status: number | undefined;
   readonly context: readonly ContextFrame[];
   readonly [APP_ERROR_SYMBOL] = true;
 

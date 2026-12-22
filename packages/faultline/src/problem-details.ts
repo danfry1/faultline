@@ -27,9 +27,9 @@ export interface ProblemDetails {
   readonly status: number;
   readonly detail?: string;
   readonly instance?: string;
-  /** The error's code. Present on client errors only. */
+  /** The error's code. Present on 4xx errors, and on 5xx errors defined with `expose`. */
   readonly code?: string;
-  /** The `data` fields the error's definition lists in `expose`. Present on client errors only. */
+  /** The `data` fields the error's definition lists in `expose`. */
   readonly data?: Readonly<Record<string, unknown>>;
   /** The individual failures of a `System.Combined` error. */
   readonly errors?: readonly ProblemItem[];
@@ -95,15 +95,27 @@ function statusOf(error: AppError): number {
   return Number.isInteger(status) && status! >= 400 && status! < 600 ? status! : 500;
 }
 
-/** What a client may see of a 4xx error. */
+/**
+ * Whether a client may see the error's code and message: a 4xx, or a 5xx whose definition has
+ * `expose`. A combined error is visible only if all its members are.
+ */
+function isVisible(error: AppError): boolean {
+  if (isCombined(error)) return error.data.errors.every((entry) => isVisible(entry.error));
+
+  const { status } = error;
+  return status === statusOf(error) && (isClientStatus(status) || exposedFields(error) !== undefined);
+}
+
+/** What a client may see of a visible error. */
 function toItem(error: AppError): ProblemItem {
   const fields = exposedFields(error);
   // The serialized form is JSON-safe and has the configured redactions applied
   const source = fields && serializeAppError(error).data;
+  const data = fields && source ? pickFields(source, fields) : undefined;
   return {
     code: error.code,
     detail: error.message,
-    ...(fields && source ? { data: pickFields(source, fields) } : {}),
+    ...(data ? { data } : {}),
   };
 }
 
@@ -125,8 +137,10 @@ type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
  *
  * - **4xx errors** expose their `message` (as `detail`), their `code`, and the
  *   `data` fields their definition lists in `expose`.
- * - **Everything else**, including unknown throws and errors without a status,
- *   exposes only a status and a generic title.
+ * - **5xx errors defined with `expose`** do the same. Use `expose: {}` to send
+ *   the message and code alone.
+ * - **Everything else**, including unknown throws, other 5xx errors and errors
+ *   without a status, exposes only a status and a generic title.
  *
  * An error whose type shows it was defined without a `status` does not compile,
  * so a forgotten status is not sent as a 500. In a `catch` block the type is
@@ -150,6 +164,7 @@ export function toProblemDetails<E>(
 ): ProblemDetails {
   const error = fromUnknown(thrown as unknown);
   const status = statusOf(error);
+  const visible = isVisible(error);
   const { type = 'about:blank', instance } = options;
 
   return {
@@ -158,8 +173,8 @@ export function toProblemDetails<E>(
     title: TITLES[status] ?? (isClientStatus(status) ? 'Client Error' : 'Server Error'),
     status,
     ...(instance !== undefined ? { instance } : {}),
-    ...(isClientStatus(status) ? toItem(error) : {}),
-    ...(isClientStatus(status) && isCombined(error)
+    ...(visible ? toItem(error) : {}),
+    ...(visible && isCombined(error)
       ? { errors: flattenErrors<AppError>(error).map(toItem) }
       : {}),
   };
@@ -195,7 +210,7 @@ function definitionsByCode(sources: unknown): Map<string, ErrorFactoryRuntimeMet
  * its definition lists in `expose`, each one checked. A combined error from
  * `all()` is restored with its members; use `flattenErrors` to handle both alike.
  *
- * Anything else becomes `System.Unexpected` with the body as its cause: a 5xx,
+ * Anything else becomes `System.Unexpected` with the body as its cause: an opaque 5xx,
  * a proxy's HTML page, a code this client does not know, or a field that fails
  * its check. Never throws.
  *

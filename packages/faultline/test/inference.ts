@@ -282,6 +282,9 @@ const one = fromProblemDetails({}, Wire.Invalid);
 export type _one = Expect<Equal<Exclude<(typeof one)['_tag'], `System.${string}`>, 'Wire.Invalid'>>;
 defineErrors('Ok', {
   Recursive: { status: 400, message: (d: { tree: Tree }) => String(d), expose: { tree: (v): v is Tree => v !== null } },
+  Server: { status: 503, message: (d: { host: string; retryAfter: number }) => d.host, expose: { retryAfter: 'number' } },
+  MessageOnly: { status: 503, message: (d: { host: string }) => d.host, expose: {} },
+  Static: { status: 503, message: 'Back soon', expose: {} },
   AnyStatus: { status: 400 as number, message: (d: { id: string }) => d.id, expose: { id: 'string' } },
   Named: {
     status: 400,
@@ -300,12 +303,14 @@ defineErrors('Bad', {
   Date: { status: 400, message: (d: { at: Date }) => String(d.at), expose: { at: (v: unknown): v is Date => true } },
   // @ts-expect-error nested values count too
   Nested: { status: 400, message: (d: { a: { n: bigint }[] }) => String(d), expose: { a: (v: unknown): v is { n: bigint }[] => true } },
-  // @ts-expect-error server errors never send data
-  Server: { status: 503, message: (d: { host: string }) => d.host, expose: { host: 'string' } },
-  // @ts-expect-error no status means 500
+  // @ts-expect-error neither a 4xx nor a 5xx, so it is sent as a bare 500
+  Redirect: { status: 302, message: (d: { to: string }) => d.to, expose: { to: 'string' } },
+  // @ts-expect-error no status means a bare 500
   NoStatus: { message: (d: { host: string }) => d.host, expose: { host: 'string' } },
   // @ts-expect-error there is no data
   NoData: { status: 400, expose: { x: 'string' } },
+  // @ts-expect-error a fixed message has no data either
+  FixedMessage: { status: 503, message: 'm', expose: { x: 'string' } },
   // @ts-expect-error the check is for another type
   Wrong: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'number' } },
   // @ts-expect-error the client would believe any string is 'asc' | 'desc'
@@ -320,6 +325,8 @@ defineErrors('Bad', {
 // @ts-expect-error same rules for a single error
 defineError({ tag: 'Bad.One', status: 400, message: (d: { id: string }) => d.id, expose: { x: 'string' } });
 export const single = defineError({ tag: 'Ok.One', code: 'ONE', status: 400, message: (d: { id: string }) => d.id, expose: { id: 'string' } });
+// A defined status can be used without a check, as in `new Response(null, { status })`
+export const definedStatus: 400 = single({ id: '1' }).status;
 export type _single = Expect<Equal<InferReceived<typeof single>, AppError<'Ok.One', 'ONE', Pick<{ id: string }, 'id'>, 400>>>;
 
 // === flattenErrors ===
@@ -332,7 +339,7 @@ export type _flat = Expect<Equal<
 // === A forgotten status does not compile ===
 const NoStatus = defineErrors('Domain', { Banned: {}, Gone: { status: 410 } });
 export type _status = [
-  Expect<Equal<Infer<typeof NoStatus.Gone>['status'], 410 | undefined>>,
+  Expect<Equal<Infer<typeof NoStatus.Gone>['status'], 410>>,
   Expect<Equal<Infer<typeof NoStatus.Banned>['status'], undefined>>,
 ];
 declare const domain: Infer<typeof NoStatus>;
