@@ -1,5 +1,4 @@
 import {
-  TaskResult,
   attempt,
   err,
   ok,
@@ -24,16 +23,15 @@ export async function fetchUser(id: string): Promise<{ id: string }> {
   return { id };
 }
 
-export const loadUser = (id: string): TaskResult<{ id: string }, ReturnType<typeof UserErrors.NotFound>> =>
-  TaskResult.ok(id).andThenTask(async (value) => {
-    const syncResult = attempt(() => JSON.parse(`{"id":"${value}"}`));
+export const loadUser = async (id: string): Promise<Result<{ id: string }, ReturnType<typeof UserErrors.NotFound>>> => {
+  const syncResult = attempt(() => JSON.parse(`{"id":"${id}"}`));
 
-    if (syncResult._type === 'err') {
-      return TaskResult.err(UserErrors.NotFound({ userId: value }));
-    }
+  if (syncResult._type === 'err') {
+    return err(UserErrors.NotFound({ userId: id }));
+  }
 
-    return TaskResult.ok(syncResult.value as { id: string });
-  });
+  return ok(syncResult.value as { id: string });
+};
 
 export function unsafeWrapper(): Result<string, ReturnType<typeof UserErrors.NotFound>> {
   try {

@@ -35,7 +35,9 @@ export type {
 
 export { SystemErrors, combinedError } from './system-errors';
 export type {
+  CancelledError,
   CombinedAppError,
+  TimeoutError,
   UnexpectedError,
   UnexpectedErrorData,
 } from './system-errors';
@@ -45,7 +47,6 @@ export type { FromUnknownOptions } from './from-unknown';
 
 export {
   all,
-  catchTag,
   err,
   isErr,
   isErrTag,
@@ -56,16 +57,12 @@ export {
 export type {
   Result,
   ResultErr,
+  ResultError,
   ResultOk,
+  ResultValue,
 } from './result';
 
-export {
-  TaskResult,
-} from './task-result';
-export type {
-  TaskContext,
-  TaskRunOptions,
-} from './task-result';
+export { gen } from './gen';
 
 export {
   attempt,
@@ -78,6 +75,9 @@ export type {
 
 export { narrowError, isErrorTag, typedAsync } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
+
+export { toProblemDetails } from './problem-details';
+export type { ProblemDetails, ProblemDetailsOptions } from './problem-details';
 
 export { defineBoundary } from './boundary';
 export type { Boundary, BoundaryDefinition, BoundaryViolationError } from './boundary';

@@ -32,6 +32,29 @@ export const SystemErrors = defineErrors('System', {
 
 export type UnexpectedError = ReturnType<typeof SystemErrors.Unexpected>;
 
+export type CancelledError = ReturnType<typeof SystemErrors.Cancelled>;
+
+export type TimeoutError = ReturnType<typeof SystemErrors.Timeout>;
+
+/**
+ * @internal Builds the error for an aborted signal, with the abort reason as its cause.
+ * `AbortSignal.timeout()` aborts with an error named `TimeoutError`.
+ */
+export function abortError(reason: unknown): CancelledError | TimeoutError {
+  // Read structurally: DOMException does not extend Error in every runtime
+  const { name, message } = (reason ?? {}) as { name?: unknown; message?: unknown };
+
+  const error =
+    name === 'TimeoutError'
+      ? SystemErrors.Timeout({})
+      : SystemErrors.Cancelled({
+          reason:
+            typeof reason === 'string' ? reason : typeof message === 'string' ? message : 'aborted',
+        });
+  // withCause returns the same tag, code and data
+  return error.withCause(reason ?? undefined) as CancelledError | TimeoutError;
+}
+
 export type CombinedAppError<E extends AppError = AppError> = AppError<
   'System.Combined',
   'SYSTEM_COMBINED',

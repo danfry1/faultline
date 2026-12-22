@@ -1,6 +1,11 @@
 # faultline
 
-The complete type-safe error system for TypeScript.
+[![npm](https://img.shields.io/npm/v/faultline.svg)](https://www.npmjs.com/package/faultline)
+[![CI](https://github.com/danfry1/faultline/actions/workflows/ci.yml/badge.svg)](https://github.com/danfry1/faultline/actions/workflows/ci.yml)
+[![license: MIT](https://img.shields.io/badge/license-MIT-blue.svg)](./LICENSE)
+[![zero dependencies](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](https://www.npmjs.com/package/faultline?activeTab=dependencies)
+
+The incremental type-safe error system for TypeScript.
 
 Define your errors. Throw them like normal. The ESLint plugin tells you when you miss something. Adopt Result types and boundaries when you're ready — or don't. Either way, your app is better off.
 
@@ -24,6 +29,16 @@ throw UserErrors.NotFound({ userId: '42' });
 TypeScript tells you the shape of your data, but not the shape of your failures. Catch blocks give you `unknown`. Hand-rolled error classes drift out of sync. A new error type gets added and nothing tells you to handle it.
 
 Faultline fixes this incrementally. You don't need to rewrite your app. You don't need to learn a new paradigm. Start with what you already know — `throw` and `catch` — and let the tooling guide you forward.
+
+## How faultline differs
+
+**vs. neverthrow, ts-results, true-myth.** These are solid Result-type libraries. Faultline's difference is that it doesn't ask you to convert your throws first. Stage 1 — typed factories plus the ESLint plugin — delivers most of the value while your code keeps using `throw` and `catch`. Result types are there when you want them at Stage 3.
+
+**vs. Effect.** Effect is more powerful and more mature. Faultline is narrowly focused on errors: no effect system, no runtime, no scheduler. Just typed errors plus optional Results. The learning curve is hours, not weeks.
+
+**vs. typed `Error` subclasses.** Custom Error classes work. Faultline derives consistent tags, codes, status values, and serialization from a single declaration, ships an ESLint plugin that catches drift, and gives you a smooth path to Result types if you want them later.
+
+**vs. the `?=` proposal.** You may have seen the TC39 [Safe Assignment Operator (`?=`) proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator) or libraries that return `[error, value]` tuples. Faultline uses discriminated unions instead because: (1) TypeScript narrows discriminated unions more reliably than tuple truthiness — after `if (isErr(result))`, the compiler *guarantees* the error type; (2) the `?=` proposal doesn't type the error — it's still `unknown`; (3) a single `result` value composes with `match()`, returns cleanly from functions, and chains methods. If you prefer tuple syntax, a one-line helper gets you there and your errors stay fully typed (see "Why not `[err, value]` tuples?" below).
 
 ## Install
 
@@ -61,6 +76,23 @@ const UserErrors = defineErrors('User', {
 Tags and codes are auto-generated:
 - `UserErrors.NotFound(...)._tag` → `'User.NotFound'`
 - `UserErrors.NotFound(...).code` → `'USER_NOT_FOUND'`
+
+**Codes default to auto-generated `SCREAMING_SNAKE_CASE` from the tag.** If you have an existing error-code convention, pass an explicit `code` — it's preserved at the type level too, so downstream consumers see the literal string:
+
+```ts
+const UserErrors = defineErrors('User', {
+  // Auto-generated: code === 'USER_NOT_FOUND'
+  NotFound: {
+    status: 404,
+    message: (data: { userId: string }) => `User ${data.userId} not found`,
+  },
+  // Explicit: code === 'ERR_AUTH_401' (literal type preserved)
+  Unauthorized: {
+    code: 'ERR_AUTH_401',
+    status: 401,
+  },
+});
+```
 
 **Throw them like you already do:**
 
@@ -115,6 +147,8 @@ catch (e) {
   }
 }
 ```
+
+If all you need is an HTTP response, [`toProblemDetails`](#http-responses) does this mapping for you, without leaking internals.
 
 **What you get at Stage 1:**
 - Every error has a tag, code, status, and typed data
@@ -182,7 +216,7 @@ function updateUserEmail(userId: string, newEmail: string) {
 }
 ```
 
-This is just normal imperative code. No new paradigm — just typed errors instead of `unknown`.
+This is just normal imperative code. No new paradigm — just typed errors instead of `unknown`. For longer sequences, [`gen`](#several-steps) removes the repetition.
 
 **Exhaustive match — remove a handler, get a compile error:**
 
@@ -209,8 +243,8 @@ const result = getUser(userId)
 ```ts
 getUser(userId)
   .catchTag('User.NotFound', (e) => ok({ id: e.data.userId, name: 'Guest', email: '' }));
-// Result<User, User.Unauthorized>
-// NotFound is gone from the type — handled. Only Unauthorized remains.
+// Result<User, never>
+// NotFound is gone from the type — handled. Any other errors would remain.
 ```
 
 **Collect all errors at once:**
@@ -235,21 +269,7 @@ This errors on any raw `throw` and any uncovered catch — pushing you toward Re
 
 ### Why not `[err, value]` tuples?
 
-You may have seen the TC39 [Safe Assignment Operator (`?=`) proposal](https://github.com/nicolo-ribaudo/tc39-proposal-safe-assignment-operator) or libraries that return `[error, value]` tuples:
-
-```ts
-const [err, user] = safeTry(() => getUser(id));
-```
-
-We considered this but chose discriminated unions (`result._type`) for a few reasons:
-
-1. **TypeScript narrows discriminated unions more reliably than tuple truthiness.** After `if (isErr(result))`, the compiler *guarantees* `result.error` is typed. With `if (err)`, you're relying on truthiness narrowing — which works but is a weaker contract and easier to get backwards.
-
-2. **The `?=` proposal doesn't type the error.** It's sugar for try/catch — `err` is still `unknown`. Faultline's value is that errors carry typed data, tags, and codes. Even if `?=` lands, you'd still want faultline underneath.
-
-3. **A single `result` value composes better.** You can pass it to `match()`, return it from functions, or chain methods on it. Two separate variables can't do that.
-
-If you prefer the tuple syntax, a one-line helper gets you there — and your errors stay fully typed:
+We chose discriminated unions over tuples (see "How faultline differs" above). If you prefer the tuple syntax, a one-line helper gets you there — and your errors stay fully typed:
 
 ```ts
 function tryResult<T, E extends AppError>(
@@ -270,35 +290,69 @@ user.name; // still typed
 
 These features are available at any stage but become especially powerful with Result types.
 
-### Async Pipelines
+### Code That Throws
 
-`attemptAsync` wraps promise-based code as a `TaskResult` — a lazy async computation that runs on `.run()`:
-
-```ts
-import { attemptAsync } from 'faultline';
-
-const task = attemptAsync(
-  async (signal) => {
-    const res = await fetch(`/api/users/${id}`, { signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json() as Promise<User>;
-  },
-  { mapUnknown: (thrown) => UserErrors.NotFound({ userId: id }) },
-);
-// TaskResult<User, User.NotFound | System.Cancelled>
-
-const result = await task
-  .map(user => user.name)
-  .withContext({ layer: 'service', operation: 'getUser' })
-  .run({ signal: controller.signal });
-```
-
-`attempt` does the same for synchronous code:
+`attempt` and `attemptAsync` turn code that throws, yours or a library's, into a `Result`:
 
 ```ts
-const result = attempt(() => JSON.parse(raw));
+import { attempt, attemptAsync } from 'faultline';
+
+const parsed = attempt(() => JSON.parse(raw) as unknown);
 // Result<unknown, System.Unexpected>
+
+const user = await attemptAsync(() => db.users.create({ email }), {
+  // Name the failures you expect. Return undefined for the rest.
+  mapUnknown: (thrown) =>
+    isUniqueViolation(thrown)
+      ? UserErrors.InvalidEmail({ email, reason: 'already registered' })
+      : undefined,
+});
+// Result<User, User.InvalidEmail | System.Unexpected>
 ```
+
+Whatever was thrown is kept as the error's `.cause`.
+
+Pass a `signal` to stop waiting. Only then can the result be `System.Cancelled` or `System.Timeout`, so only then are they in its type:
+
+```ts
+const response = await attemptAsync(
+  (signal) => fetch(`/api/users/${id}`, { signal }),
+  { signal: AbortSignal.timeout(5_000) },
+);
+// Result<Response, System.Unexpected | System.Cancelled | System.Timeout>
+```
+
+Aborting stops the wait, not the work. Hand the signal to whatever does the work, as above, or a cancelled call can still commit its write.
+
+### Several Steps
+
+Async functions that can fail return `Promise<Result>`. There is no separate async type to learn. Use early returns, as in Stage 3, or `gen` when there are more than a couple of steps:
+
+```ts
+import { gen, err } from 'faultline';
+
+const checkout = (userId: string, cartId: string) =>
+  gen(async function* () {
+    const user = yield* await findUser(userId);
+    const cart = yield* await loadCart(cartId);
+    if (cart.total === 0) return err(CartErrors.Empty());
+
+    const charge = yield* await chargeCard(user, cart.total);
+    return { user, charge };
+  });
+// Promise<Result<{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined>>
+```
+
+`yield*` unwraps a success and stops at the first error, which `gen` returns. The error types of every step are collected for you. Steps without I/O work the same way with `function*` and no `await`. `finally` blocks run when a step fails.
+
+Run independent steps concurrently with `all`:
+
+```ts
+const loaded = all(await Promise.all([findUser(userId), loadCart(cartId)]));
+// Result<readonly [User, Cart], System.Combined>
+```
+
+**Exceptions are not errors.** A throw inside `gen`, or in a function passed to `.map()`, propagates like any other exception. Results are for failures you expect; a bug should still crash loudly. Wrap calls that throw in `attempt`.
 
 ### Error Boundaries
 
@@ -327,9 +381,50 @@ const httpError = userToHttp(domainError);
 // Original error preserved as .cause, boundary context auto-added
 ```
 
+The original error is always set as the mapped error's `.cause` — even if a handler sets its own cause, the boundary overwrites it. If an error whose tag isn't in `map` reaches the boundary (only possible via an `any`, a cast, or an error from outside the source group — exhaustive typing prevents it otherwise), the boundary **throws** `System.BoundaryViolation`. Since boundaries usually sit at a transport edge, either wrap the call or use the non-throwing variant:
+
+```ts
+const result = userToHttp.try(domainError); // Result<HttpError, System.BoundaryViolation>
+if (isErr(result)) logUnmappedError(result.error);
+else respondWith(result.value);
+```
+
+### HTTP Responses
+
+`toProblemDetails` turns any thrown value into an [RFC 9457](https://www.rfc-editor.org/rfc/rfc9457) problem body that is safe to send to a client:
+
+```ts
+import { fromUnknown, toProblemDetails } from 'faultline';
+
+async function handler(request: Request): Promise<Response> {
+  try {
+    return Response.json(await getUser(request));
+  } catch (thrown) {
+    const error = fromUnknown(thrown);
+    logger.error({ ...error.toJSON(), stack: error.stack }); // full detail, for your logs
+
+    const problem = toProblemDetails(thrown, { instance: new URL(request.url).pathname });
+    return Response.json(problem, {
+      status: problem.status,
+      headers: { 'content-type': 'application/problem+json' },
+    });
+  }
+}
+// 404 → { type: 'about:blank', title: 'Not Found', status: 404,
+//         code: 'USER_NOT_FOUND', detail: 'User 42 not found', instance: '/users/42' }
+// anything unexpected → { type: 'about:blank', title: 'Internal Server Error', status: 500, … }
+```
+
+- **4xx errors** send their `message` and `code`, so write 4xx messages with the client in mind.
+- **5xx errors, errors without a status, and unknown throws** send only a status and title.
+- `data`, `context`, `cause` and stacks are never sent. Opt in to more with `extensions: (error) => ({ … })`.
+- A combined error from `all()` lists each failure under `errors` when all of them are 4xx.
+
+> **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes.
+
 ### Serialization
 
-Errors round-trip through JSON with full fidelity — tag, code, data, context, and cause chains.
+Errors round-trip through JSON — tag, code, status, data, context, and cause chains, including native causes and the members of a combined error. Serialization never throws: cycles, invalid dates, throwing getters and very deep values are replaced with placeholders such as `'[Circular]'`.
 
 ```ts
 import { serializeError, deserializeError } from 'faultline';
@@ -363,24 +458,34 @@ Context frames are preserved through boundaries, serialization, and cause chains
 import { configureErrors } from 'faultline';
 
 configureErrors({
-  captureStack: false, // disable in production for performance
   redactPaths: [
-    'data.password',
-    'data.token',
-    'context.*.meta.apiKey', // wildcards supported
+    '**.password',           // ** = redact this key at ANY depth (recommended)
+    '**.token',
+    'data.ssn',              // exact path, rooted at the serialized error
+    'context.*.meta.apiKey', // * = one wildcard level
+    'data.credentials.*',    // trailing * = everything inside
   ],
 });
 // serializeError() now replaces matched paths with '[REDACTED]'
 ```
 
-Stack capture defaults to `true` in development, `false` when `NODE_ENV=production`.
+> **Important:** paths are matched against the *serialized error* (whose root has
+> `data`, `context`, `cause`, …), not against your raw value. A path that matches
+> nothing is a silent no-op — so for sensitive keys prefer the globstar form
+> `**.password`, which redacts that key wherever it appears, over a brittle exact
+> path like `password` (which would match only a top-level key and silently leak
+> anything nested).
+
+Redaction covers `serializeError()`, `error.toJSON()`, causes, and the members of combined errors. It works on keys, so it cannot remove a secret interpolated into a `message`.
+
+Stacks are captured in every environment. Creating an error costs a few microseconds, most of it the stack; if you create errors at a rate where that matters, `configureErrors({ captureStack: false })` reduces `error.stack` to its `Name: message` line.
 
 ## Built-in System Errors
 
 | Factory | Tag | Use case |
 |---|---|---|
 | `SystemErrors.Unexpected` | `System.Unexpected` | Wrapped unknown throws |
-| `SystemErrors.Timeout` | `System.Timeout` | Operation timeouts |
+| `SystemErrors.Timeout` | `System.Timeout` | `AbortSignal.timeout()` expired |
 | `SystemErrors.Cancelled` | `System.Cancelled` | AbortSignal cancellations |
 | `SystemErrors.SerializationFailed` | `System.SerializationFailed` | Serialization failures |
 | `SystemErrors.BoundaryViolation` | `System.BoundaryViolation` | Unmapped boundary errors |
@@ -403,9 +508,12 @@ Three preset configs matching the adoption stages:
 
 | Rule | Description |
 |---|---|
+| `faultline/no-unused-result` | Disallow ignoring a returned `Result`, which loses its error (on in every preset) |
 | `faultline/no-raw-throw` | Enforce typed error factories over `throw new Error()` |
 | `faultline/uncovered-catch` | Ensure catch blocks handle all throwable error types |
 | `faultline/throw-type-mismatch` | Detect drift between thrown errors and TypedPromise declarations |
+
+**Known limitations:** see [`eslint-plugin-faultline/LIMITATIONS.md`](https://github.com/danfry1/faultline/blob/main/packages/eslint-plugin-faultline/LIMITATIONS.md) for patterns the rules can't currently detect.
 
 ### CLI
 
@@ -422,7 +530,9 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `lint` | Detect raw throws and transport leaks |
 | `doctor` | Diagnose duplicate tags, missing boundary cases, and more |
 
-### VS Code Extension
+### VS Code Extension (experimental)
+
+> Not yet published to the Marketplace — build from `packages/faultline-vscode`.
 
 - Diagnostics for missing error coverage
 - Hover info showing throwable errors
@@ -448,8 +558,6 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `isOk(result)` / `isErr(result)` | Type guard narrowing |
 | `isErrTag(result, tag)` | Narrow to a specific error tag |
 | `match(result, handlers)` | Exhaustive or partial pattern match |
-| `catchTag(result, tag, handler)` | Handle one error tag, remove it from the type |
-| `all(results)` | Collect all results; combine errors on failure |
 
 ### Result Methods
 
@@ -464,32 +572,25 @@ The CLI ships with the `faultline` package and statically analyzes your project 
 | `.withContext(frame)` | Add a context frame to the error |
 | `.unwrap()` | Extract value or throw |
 | `.unwrapOr(fallback)` | Extract value or use fallback |
-| `.toTask()` | Convert to a lazy `TaskResult` |
-| `.toJSON()` | Serialize to JSON-safe object |
+| `.toJSON()` | Serialize; the error is made JSON-safe, the value is passed through |
 
-### TaskResult
+### Composition
 
 | Export | Description |
 |---|---|
-| `TaskResult.from(executor)` | Create from an async executor |
-| `TaskResult.fromResult(result)` | Wrap an existing Result |
-| `TaskResult.fromPromise(factory)` | Create from a promise factory |
-| `TaskResult.ok(value)` | Create a successful TaskResult |
-| `TaskResult.err(error)` | Create a failed TaskResult |
-| `.run(options?)` | Execute the task, returns `Promise<Result>` |
-
-TaskResult supports `.map()`, `.mapErr()`, `.andThen()`, `.catchTag()`, `.match()`, `.withContext()` — same as Result.
+| `gen(function* () { … })` | Run fallible steps in sequence; `yield*` unwraps or stops |
+| `all(results)` | Collect every value, or every error as `System.Combined` |
 
 ### Error Handling
 
 | Export | Description |
 |---|---|
 | `attempt(fn, options?)` | Wrap sync code — catches throws, returns `Result` |
-| `attemptAsync(fn, options?)` | Wrap async code — returns `TaskResult` with AbortSignal support |
-| `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` |
+| `attemptAsync(fn, options?)` | Wrap async code — returns `Promise<Result>`, with optional `signal` |
+| `fromUnknown(thrown, options?)` | Convert any thrown value to an `AppError` (an existing one passes through) |
 | `narrowError(e, groups)` | Type-narrow a caught value against error groups |
 | `isAppError(e)` | Type guard for `AppError` |
-| `isErrorTag(e, tagOrFactory)` | Type guard for a specific error tag |
+| `isErrorTag(e, source)` | Type guard for a factory, a group, or a tag string |
 
 ### Boundaries
 
@@ -501,7 +602,8 @@ TaskResult supports `.map()`, `.mapErr()`, `.andThen()`, `.catchTag()`, `.match(
 
 | Export | Description |
 |---|---|
-| `serializeError(error)` | Convert `AppError` to JSON-safe object |
+| `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
+| `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |
 | `serializeResult(result)` | Serialize a `Result` |
 | `deserializeResult(data)` | Restore from serialized form |
@@ -514,6 +616,29 @@ TaskResult supports `.map()`, `.mapErr()`, `.andThen()`, `.catchTag()`, `.match(
 | `getErrorConfig()` | Read current config (frozen) |
 | `resetErrorConfig()` | Reset to defaults (useful in tests) |
 
+## Contributing
+
+This is a Bun monorepo:
+
+| Package | Published as | Status |
+|---|---|---|
+| [`packages/faultline`](https://github.com/danfry1/faultline/tree/main/packages/faultline) | [`faultline`](https://www.npmjs.com/package/faultline) (library + CLI) | stable (CLI beta) |
+| [`packages/eslint-plugin-faultline`](https://github.com/danfry1/faultline/tree/main/packages/eslint-plugin-faultline) | [`eslint-plugin-faultline`](https://www.npmjs.com/package/eslint-plugin-faultline) | stable |
+| [`packages/faultline-vscode`](https://github.com/danfry1/faultline/tree/main/packages/faultline-vscode) | — | experimental |
+
+```bash
+bun install          # install workspace deps
+bun run typecheck    # type-check every package
+bun run test         # run all tests (core enforces a coverage gate)
+bun run lint         # oxlint
+bun run build        # build all packages
+```
+
+Releases are managed with [Changesets](https://github.com/changesets/changesets): include a changeset with any user-facing change (`bun run changeset`). See [CONTRIBUTING.md](https://github.com/danfry1/faultline/blob/main/CONTRIBUTING.md) for the full workflow.
+
+- 🐛 Found a bug? [Open an issue](https://github.com/danfry1/faultline/issues).
+- 🔒 Security concern? See [SECURITY.md](https://github.com/danfry1/faultline/blob/main/SECURITY.md) — please don't file public issues for vulnerabilities.
+
 ## License
 
-MIT
+MIT © Daniel Fry

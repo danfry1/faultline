@@ -1,0 +1,250 @@
+/**
+ * Compile-time tests, checked by `tsc`: inference across un-annotated Result unions,
+ * and agreement between type-level and runtime error codes. Codes are compared with
+ * the runtime in hardening.test.ts.
+ */
+import {
+  all, defineErrors, err, isErr, isErrTag, isOk, match, ok, fromUnknown,
+  attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
+  type AppError, type Infer, type Result, type UnexpectedError,
+} from '../src/index';
+
+type Equal<A, B> =
+  (<X>() => X extends A ? 1 : 2) extends (<X>() => X extends B ? 1 : 2) ? true : false;
+type Expect<T extends true> = T;
+
+const Errors = defineErrors('T', {
+  A: {},
+  B: { message: (d: { id: string }) => d.id },
+  HTTPError: {},
+  OAuth2Failed: {},
+  ThisIsAnExtremelyLongErrorNameThatSomebodyMightReasonablyWrite: {},
+});
+type A = Infer<typeof Errors.A>;
+type B = Infer<typeof Errors.B>;
+
+// === Codes ===
+export type _codes = [
+  Expect<Equal<Infer<typeof Errors.HTTPError>['code'], 'T_HTTPERROR'>>,
+  Expect<Equal<Infer<typeof Errors.OAuth2Failed>['code'], 'T_OAUTH2FAILED'>>,
+  Expect<Equal<
+    Infer<typeof Errors.ThisIsAnExtremelyLongErrorNameThatSomebodyMightReasonablyWrite>['code'],
+    'T_THIS_IS_AN_EXTREMELY_LONG_ERROR_NAME_THAT_SOMEBODY_MIGHT_REASONABLY_WRITE'
+  >>,
+];
+
+// === A function with no return annotation and several failures ===
+function load(n: number) {
+  if (n === 1) return err(Errors.A());
+  if (n === 2) return err(Errors.B({ id: '' }));
+  return ok(n);
+}
+
+export const viaMethod = load(1).match({
+  ok: (v) => v + 1,
+  'T.A': () => 2,
+  'T.B': (e) => e.data.id.length,
+});
+export const viaFunction = match(load(1), { ok: (v) => v + 1, _: (e) => e._tag.length });
+export type _match = [
+  Expect<Equal<typeof viaMethod, number>>,
+  Expect<Equal<typeof viaFunction, number>>,
+];
+
+// @ts-expect-error 'T.B' is not handled
+load(1).match({ ok: () => 1, 'T.A': () => 2 });
+// @ts-expect-error 'T.Typo' is not a possible tag
+load(1).match({ ok: () => 1, 'T.A': () => 2, 'T.B': () => 3, 'T.Typo': () => 4 });
+// @ts-expect-error 'T.Typo' is not a possible tag, with handlers of different types
+load(1).match({ ok: () => 1, 'T.A': () => 'a', 'T.B': () => null, 'T.Typo': () => 4 });
+
+// Handlers may return different types
+export const mixed = load(1).match({
+  ok: (v) => ({ v }),
+  'T.A': () => null,
+  'T.B': (e) => e.data.id,
+});
+export type _mixed = Expect<Equal<typeof mixed, string | null | { v: number }>>;
+
+// Handlers are typed by where the result is used
+type Response = { kind: 'a'; n: number } | { kind: 'b' };
+export const respond = (): Response =>
+  match(load(1), { ok: (v) => ({ kind: 'a', n: v }), _: () => ({ kind: 'b' }) });
+
+// === Assignability and narrowing ===
+export const annotated: Result<number, A | B> = load(1);
+// @ts-expect-error T.B would be lost
+export const tooNarrow: Result<number, A> = load(1);
+
+export function propagate(): Result<string, A | B> {
+  const loaded = load(1);
+  if (isErr(loaded)) return loaded;
+  return ok(loaded.value.toFixed());
+}
+
+export function byTag(result: Result<number, A | B>): string | undefined {
+  return isErrTag(result, 'T.B') ? result.error.data.id : undefined;
+}
+
+export function generic<T, E extends AppError>(result: Result<T, E>, fallback: T): T {
+  if (isErr(result)) {
+    const error: E = result.error;
+    throw error;
+  }
+  const tapped: Result<T, E> = result.tap(() => {});
+  return isOk(tapped) ? tapped.value : fallback;
+}
+
+// === Composition ===
+declare const text: Result<string, B>;
+export const chained = text.andThen((s) => load(s.length));
+export const recovered = load(1).catchTag('T.B', (e) => ok(e.data.id));
+export const collected = all([load(1), text] as const);
+export type _composition = [
+  Expect<Equal<typeof chained, Result<number, A | B>>>,
+  Expect<Equal<typeof recovered, Result<string | number, A>>>,
+];
+
+// An AppError of any tag passes through fromUnknown, so it must not claim System.Unexpected
+declare const thrown: unknown;
+// @ts-expect-error the tag is not known
+export const tag: 'System.Unexpected' = fromUnknown(thrown)._tag;
+
+// === Early returns: the value type of a failed step does not join the success type ===
+interface User { name: string }
+declare function findUser(): Result<User, A>;
+declare function charge(user: User): Promise<Result<number, B>>;
+
+async function checkout() {
+  const user = findUser();
+  if (isErr(user)) return user;
+  const charged = await charge(user.value);
+  if (isErr(charged)) return charged;
+  return ok({ user: user.value.name, amount: charged.value });
+}
+export async function useCheckout() {
+  const result = await checkout();
+  const view = result.match({ ok: (v) => v, 'T.A': () => null, 'T.B': (e) => e.data.id });
+  type _view = Expect<Equal<typeof view, { user: string; amount: number } | string | null>>;
+  const both = all([result, findUser()] as const);
+  type _both = Expect<Equal<
+    typeof both extends Result<infer V, AppError> ? V : never,
+    readonly [{ user: string; amount: number }, User]
+  >>;
+  return [view, both] as unknown as [_view, _both];
+}
+
+// === Factory arguments ===
+const Args = defineErrors('Args', {
+  Any: { message: (d: any) => d.a },
+  Static: { message: () => 'static' },
+  Undefined: { message: (_d: undefined) => 'u' },
+  Optional: { message: (d?: { id: string }) => d?.id ?? 'none' },
+});
+Args.Any({ a: 1 });
+Args.Static();
+Args.Undefined();
+Args.Optional();
+Args.Optional({ id: '1' });
+// @ts-expect-error data is required
+Args.Any();
+// @ts-expect-error data is required
+Errors.B();
+
+// === attempt ===
+export const parsed = attempt(() => JSON.parse('1') as unknown);
+attempt(() => JSON.parse('1'));
+attempt((): never => { throw new Error('x'); });
+// @ts-expect-error a rejection would go unhandled; use attemptAsync
+attempt(async () => 1);
+// @ts-expect-error a rejection would go unhandled; use attemptAsync
+attempt(async () => 1, { mapUnknown: Errors.A });
+
+type Tags<R> = Awaited<R> extends infer X ? (X extends { error: AppError<infer Tag> } ? Tag : never) : never;
+declare const signal: AbortSignal;
+declare const maybeSignal: AbortSignal | undefined;
+export const plain = attemptAsync(async () => 1);
+export const mapped = attemptAsync(async () => 1, { mapUnknown: Errors.A });
+export const declining = attempt(() => 1, { mapUnknown: (t) => (t === 1 ? Errors.A() : undefined) });
+export const abortable = attemptAsync((s) => fetch('/', { signal: s }), { signal, mapUnknown: Errors.A });
+export const maybeAbortable = attemptAsync(async () => 1, { signal: maybeSignal });
+export type _attempts = [
+  Expect<Equal<typeof plain, Promise<Result<number, UnexpectedError>>>>,
+  Expect<Equal<Tags<typeof mapped>, 'T.A'>>,
+  Expect<Equal<Tags<typeof declining>, 'T.A' | 'System.Unexpected'>>,
+  Expect<Equal<Tags<typeof abortable>, 'T.A' | 'System.Cancelled' | 'System.Timeout'>>,
+  Expect<Equal<Tags<typeof maybeAbortable>, 'System.Unexpected' | 'System.Cancelled' | 'System.Timeout'>>,
+];
+
+// === gen ===
+const syncGen = gen(function* () {
+  const user = yield* findUser();
+  const n = yield* load(user.name.length);
+  if (n > 3) return err(Errors.HTTPError());
+  return { user, n };
+});
+const asyncGen = gen(async function* () {
+  const user = yield* findUser();
+  const amount = yield* await charge(user);
+  return amount.toFixed();
+});
+const forwarded = gen(function* () { return load(yield* text.map((s) => s.length)); });
+const infallible = gen(function* () { return 1; });
+const parsedAny = gen(function* () { return JSON.parse('1'); });
+export type _gen = [
+  Expect<Equal<ResultValueOf<typeof syncGen>, { user: User; n: number }>>,
+  Expect<Equal<Tags<typeof syncGen>, 'T.A' | 'T.B' | 'T.HTTPError'>>,
+  Expect<Equal<ResultValueOf<Awaited<typeof asyncGen>>, string>>,
+  Expect<Equal<Tags<typeof asyncGen>, 'T.A' | 'T.B'>>,
+  Expect<Equal<typeof forwarded, Result<number, A | B>>>,
+  Expect<Equal<typeof infallible, Result<number, never>>>,
+  Expect<Equal<ResultValueOf<typeof parsedAny>, any>>,
+];
+type ResultValueOf<R> = R extends { readonly _type: 'ok'; readonly value: infer T } ? T : never;
+export const annotatedGen = (): Promise<Result<string, A | B>> => asyncGen;
+// @ts-expect-error T.B is missing from the annotation
+export const incompleteGen = (): Promise<Result<string, A>> => asyncGen;
+
+// === Open error types need a wildcard ===
+// @ts-expect-error any tag is possible
+match(deserializeResult('x'), { ok: () => 'done' });
+match(deserializeResult('x'), { ok: () => 'done', _: () => 'failed' });
+
+// === Generic code can use the wildcard form ===
+export function toStatus<T, E extends AppError>(result: Result<T, E>): number {
+  return match(result, { ok: () => 200, _: (error) => error.status ?? 500 });
+}
+export function describeResult<T, E extends AppError>(result: Result<T, E>) {
+  return result.match({ ok: (value) => ({ value }), _: (error) => error.message });
+}
+
+// === Tags held in a union-typed variable ===
+declare const eitherTag: 'T.A' | 'T.B';
+// @ts-expect-error only one of the two is handled
+export const unhandled: Result<number> = load(1).catchTag(eitherTag, () => ok(1));
+
+// === isErrorTag with a group, fromUnknown with any, serialized data ===
+export function groupTag(e: unknown): Infer<typeof Errors> | undefined {
+  return isErrorTag(e, Errors) ? e : undefined;
+}
+declare const anything: any;
+export type _fromAny = Expect<Equal<ReturnType<typeof fromAny>, AppError>>;
+export const fromAny = () => fromUnknown(anything);
+// @ts-expect-error a serialized Date is a string, so data has no known type
+Errors.B({ id: '1' }).toJSON().data.id;
+
+// === Boundaries ===
+defineBoundary({ name: 'ok', from: Errors.A, to: Args, map: { 'T.A': () => Args.Static() } });
+defineBoundary({
+  name: 'wrong destination',
+  from: Errors.A,
+  to: Args,
+  // @ts-expect-error T.B is not an Args error
+  map: { 'T.A': () => Errors.B({ id: '1' }) },
+});
+defineBoundary({
+  name: 'unknown tag',
+  from: Errors.A,
+  // @ts-expect-error T.Typo is not a source tag
+  map: { 'T.A': () => Args.Static(), 'T.Typo': () => Args.Static() },
+});

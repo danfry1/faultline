@@ -1,5 +1,6 @@
 import type { AppError, ContextFrame } from './error';
-import { isAppError } from './error';
+import { isAppError, isNativeError } from './error';
+import { safeGet, safeString } from './redaction';
 import { SystemErrors } from './system-errors';
 import type { UnexpectedError } from './system-errors';
 
@@ -35,13 +36,34 @@ function toContextFrame(options: FromUnknownOptions): ContextFrame | undefined {
   };
 }
 
+/** @internal Wraps any thrown value as `System.Unexpected`, preserving it as `cause`. */
+export function wrapAsUnexpected(thrown: unknown, message?: string): UnexpectedError {
+  const isError = isNativeError(thrown);
+  const isString = typeof thrown === 'string';
+
+  // withCause returns AppError<Tag,Code,Data>; it is still the System.Unexpected created here
+  return SystemErrors.Unexpected({
+    name: isError ? safeString(safeGet(thrown, 'name')) : isString ? 'NonErrorThrown' : undefined,
+    message:
+      message ??
+      (isError ? safeString(safeGet(thrown, 'message')) : isString ? thrown : 'Unexpected error'),
+    detail: isError ? undefined : thrown,
+  }).withCause(thrown ?? undefined) as UnexpectedError;
+}
+
 /**
  * Wraps an unknown thrown value into a typed AppError.
  * If the value is already an AppError, it is returned as-is (with optional context).
  * Otherwise, wraps it as `System.Unexpected`.
+ *
+ * The result is typed as `AppError`, not `UnexpectedError`, because an AppError
+ * of any tag passes through. Use `narrowError` to get a typed union.
  */
-export function fromUnknown<T extends AppError>(thrown: T, options?: FromUnknownOptions): T;
-export function fromUnknown(thrown: unknown, options?: FromUnknownOptions): UnexpectedError;
+export function fromUnknown<T>(
+  thrown: T,
+  options?: FromUnknownOptions,
+  // `any`, which is what `.catch((e) => …)` provides, must not make the result `any`
+): 0 extends 1 & T ? AppError : T extends AppError ? T : AppError;
 export function fromUnknown(
   thrown: unknown,
   options: FromUnknownOptions = {},
@@ -52,32 +74,6 @@ export function fromUnknown(
     return frame ? thrown.withContext(frame) : thrown;
   }
 
-  const message =
-    options.message ??
-    (thrown instanceof Error
-      ? thrown.message
-      : typeof thrown === 'string'
-        ? thrown
-        : 'Unexpected error');
-
-  const name =
-    thrown instanceof Error
-      ? thrown.name
-      : typeof thrown === 'string'
-        ? 'NonErrorThrown'
-        : undefined;
-
-  const detail = thrown instanceof Error ? undefined : thrown;
-
-  let error = SystemErrors.Unexpected({
-    name,
-    message,
-    detail,
-  }).withCause(thrown);
-
-  if (frame) {
-    error = error.withContext(frame);
-  }
-
-  return error;
+  const error = wrapAsUnexpected(thrown, options.message);
+  return frame ? error.withContext(frame) : error;
 }

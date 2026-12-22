@@ -3,9 +3,7 @@ import { describe, expect, test } from 'bun:test';
 import {
   type Infer,
   type Result,
-  TaskResult,
   all,
-  catchTag,
   defineErrors,
   err,
   isErr,
@@ -66,12 +64,6 @@ describe('Result — Ok variant methods', () => {
     expect(ok(7).unwrapOr(0)).toBe(7);
   });
 
-  test('toTask produces a TaskResult that resolves Ok', async () => {
-    const task = ok(7).toTask();
-    expect(task).toBeInstanceOf(TaskResult);
-    const r = await task.run();
-    expect(isOk(r) && r.value).toBe(7);
-  });
 });
 
 describe('Result — Err variant methods', () => {
@@ -121,10 +113,6 @@ describe('Result — Err variant methods', () => {
     expect(err(notFound()).unwrapOr('fallback')).toBe('fallback');
   });
 
-  test('toTask produces a TaskResult that resolves Err', async () => {
-    const r = await err(notFound()).toTask().run();
-    expect(isErr(r) && r.error._tag).toBe('Test.NotFound');
-  });
 });
 
 type TestError = Infer<typeof E.NotFound> | Infer<typeof E.Denied>;
@@ -150,13 +138,6 @@ describe('match', () => {
   test('match without a handler or wildcard throws MatchExhaustion', () => {
     // Force a missing handler at runtime to exercise the exhaustion guard.
     expect(() => match(err(notFound()), { ok: () => 'ok' } as never)).toThrow();
-  });
-});
-
-describe('standalone catchTag', () => {
-  test('recovers a matching tag', () => {
-    const r = catchTag(err(notFound()), 'Test.NotFound', () => ok('ok'));
-    expect(isOk(r) && r.value).toBe('ok');
   });
 });
 
@@ -188,8 +169,7 @@ describe('all', () => {
     }
   });
 
-  test('over TaskResults resolves to a combined Result', async () => {
-    const r = await all([TaskResult.ok(1), TaskResult.err(notFound())] as const).run();
-    expect(isErr(r) && r.error._tag).toBe('System.Combined');
+  test('a Promise that was not awaited is reported, not collected', () => {
+    expect(() => all([Promise.resolve(ok(1))] as never)).toThrow('index 0');
   });
 });

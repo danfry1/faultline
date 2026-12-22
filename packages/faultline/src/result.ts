@@ -2,7 +2,6 @@ import type { AppError, ContextFrame, SerializedAppError } from './error';
 import { combinedError } from './system-errors';
 import { SystemErrors } from './system-errors';
 import type { CombinedAppError } from './system-errors';
-import { TaskResult } from './task-result';
 
 export type TagsOf<E extends AppError> = E['_tag'];
 
@@ -10,7 +9,22 @@ export type ExhaustiveMatchHandlers<T, E extends AppError, R> = {
   readonly ok: (value: T) => R;
 } & {
   readonly [K in TagsOf<E>]: (error: Extract<E, { _tag: K }>) => R;
-};
+} & WildcardIfOpen<E, R>;
+
+/** A plain `AppError` can have any tag, so naming tags can never be exhaustive. */
+type WildcardIfOpen<E extends AppError, R> = string extends TagsOf<E>
+  ? { readonly _: (error: E) => R }
+  : unknown;
+
+type IsUnion<T, U = T> = T extends unknown ? ([U] extends [T] ? false : true) : never;
+
+/**
+ * E without the error a `catchTag` call handled. Only one member can be handled per call, so a
+ * tag that may be one of several removes nothing.
+ */
+type WithoutTag<E extends AppError, Tag extends string> = true extends IsUnion<Tag>
+  ? E
+  : Exclude<E, { _tag: Tag }>;
 
 export type PartialMatchHandlers<T, E extends AppError, R> = {
   readonly ok: (value: T) => R;
@@ -23,49 +37,120 @@ export type MatchHandlers<T, E extends AppError, R> =
   | ExhaustiveMatchHandlers<T, E, R>
   | PartialMatchHandlers<T, E, R>;
 
-export interface ResultOk<T, E extends AppError = never> {
+// oxlint-ignore -- typescript/no-explicit-any: `any` required in constraint and `infer` positions
+export type AnyResult = Result<any, any>;
+
+// `match` tries a shared return type R first, so handlers get contextual typing from where the
+// result is used. When handlers return different types it falls back to the union of them.
+type HandlerReturn<H> = {
+  [K in keyof H]: H[K] extends (...args: never[]) => infer R ? R : never;
+}[keyof H];
+
+export interface WildcardHandlers<T, E, A, B> {
+  readonly ok: (value: T) => A;
+  readonly _: (error: E) => B;
+}
+
+/** Rejects misspelled tags, which excess property checks do not cover for an inferred H. */
+type NoUnknownHandlers<H, E extends AppError> = {
+  readonly [K in Exclude<keyof H, 'ok' | '_' | TagsOf<E>>]: never;
+};
+
+// T comes from the ok members of the union and E from the err members. The other variant's type
+// argument is used only when there is no such member. Both cases are common:
+// - After `if (isErr(user)) return user`, a function returns `ResultErr<User, E> | ResultOk<Order>`.
+//   Its value is Order; the User of the failed step must not leak in.
+// - A variable declared `Result<T, E>` and assigned `ok(…)` is narrowed to `ResultOk<T, E>`.
+//   Its error is still E.
+/** The success type of a Result, or of a union of Results. */
+export type ResultValue<R> = [Extract<R, { readonly _type: 'ok' }>] extends [never]
+  ? R extends ResultErr<infer T, any> ? T : never
+  : R extends ResultOk<infer T, any> ? T : never;
+
+/** The error type of a Result, or of a union of Results. */
+export type ResultError<R> = [Extract<R, { readonly _type: 'err' }>] extends [never]
+  ? R extends ResultOk<any, infer E> ? E : never
+  : R extends ResultErr<any, infer E> ? E : never;
+
+/**
+ * Methods shared by both variants.
+ *
+ * Types are read from `this` rather than from interface type parameters. A
+ * function that returns `err(A) | err(B) | ok(x)` without an annotation has a
+ * union of `ResultErr`/`ResultOk` types, and TypeScript refuses to call a
+ * method on a union whose members declare different generic signatures. With one
+ * shared signature the call resolves, and `A | B` is inferred in full.
+ */
+export interface ResultMethods {
+  map<S extends AnyResult, U>(
+    this: S,
+    fn: (value: ResultValue<S>) => U,
+  ): Result<U, ResultError<S>>;
+  mapErr<S extends AnyResult, E2 extends AppError>(
+    this: S,
+    fn: (error: ResultError<S>) => E2,
+  ): Result<ResultValue<S>, E2>;
+  andThen<S extends AnyResult, R extends AnyResult>(
+    this: S,
+    fn: (value: ResultValue<S>) => R,
+  ): Result<ResultValue<R>, ResultError<S> | ResultError<R>>;
+  catchTag<S extends AnyResult, const Tag extends TagsOf<ResultError<S>>, R extends AnyResult>(
+    this: S,
+    tag: Tag,
+    handler: (error: Extract<ResultError<S>, { _tag: Tag }>) => R,
+  ): Result<
+    ResultValue<S> | ResultValue<R>,
+    WithoutTag<ResultError<S>, Tag> | ResultError<R>
+  >;
+  match<S extends AnyResult, R>(
+    this: S,
+    handlers: ExhaustiveMatchHandlers<ResultValue<S>, ResultError<S>, R>,
+  ): R;
+  match<S extends AnyResult, R>(
+    this: S,
+    handlers: PartialMatchHandlers<ResultValue<S>, ResultError<S>, R>,
+  ): R;
+  // In generic code the tags of E are not known, which the overloads above cannot be checked against
+  match<S extends AnyResult, A, B>(
+    this: S,
+    handlers: WildcardHandlers<ResultValue<S>, ResultError<S>, A, B>,
+  ): A | B;
+  match<S extends AnyResult, const H extends MatchHandlers<ResultValue<S>, ResultError<S>, unknown>>(
+    this: S,
+    handlers: H & NoUnknownHandlers<H, ResultError<S>>,
+  ): HandlerReturn<H>;
+  tap<S extends AnyResult>(
+    this: S,
+    fn: (value: ResultValue<S>) => void,
+  ): Result<ResultValue<S>, ResultError<S>>;
+  tapError<S extends AnyResult>(
+    this: S,
+    fn: (error: ResultError<S>) => void,
+  ): Result<ResultValue<S>, ResultError<S>>;
+  withContext<S extends AnyResult>(
+    this: S,
+    frame: ContextFrame,
+  ): Result<ResultValue<S>, ResultError<S>>;
+  /** Returns the value, or throws the error. */
+  unwrap<S extends AnyResult>(this: S): ResultValue<S>;
+  unwrapOr<S extends AnyResult, U>(this: S, fallback: U): ResultValue<S> | U;
+}
+
+// _E is the error type this result was declared with; ResultError reads it back
+export interface ResultOk<T, _E extends AppError = never> extends ResultMethods {
   readonly _type: 'ok';
   readonly value: T;
-  map<U>(fn: (value: T) => U): Result<U, E>;
-  mapErr<E2 extends AppError>(fn: (error: E) => E2): Result<T, E2>;
-  andThen<U, E2 extends AppError>(
-    fn: (value: T) => Result<U, E2>,
-  ): Result<U, E | E2>;
-  catchTag<Tag extends TagsOf<E>, U = T, E2 extends AppError = never>(
-    tag: Tag,
-    handler: (error: Extract<E, { _tag: Tag }>) => Result<U, E2>,
-  ): Result<T | U, Exclude<E, { _tag: Tag }> | E2>;
-  match<R>(handlers: ExhaustiveMatchHandlers<T, E, R>): R;
-  match<R>(handlers: PartialMatchHandlers<T, E, R>): R;
-  tap(fn: (value: T) => void): Result<T, E>;
-  tapError(fn: (error: E) => void): Result<T, E>;
-  withContext(frame: ContextFrame): Result<T, E>;
-  unwrap(): T;
-  unwrapOr<U>(fallback: U): T;
-  toTask(): TaskResult<T, E>;
+  /** Lets `yield*` unwrap the value inside `gen`. */
+  [Symbol.iterator](): Generator<never, T, unknown>;
   toJSON(): { readonly _format: 'faultline-result'; readonly _version: 1; readonly _type: 'ok'; readonly value: T };
 }
 
-export interface ResultErr<T, E extends AppError> {
+// _T is the value type this result was declared with; ResultValue reads it back
+export interface ResultErr<_T, E extends AppError> extends ResultMethods {
   readonly _type: 'err';
   readonly error: E;
-  map<U>(fn: (value: T) => U): Result<U, E>;
-  mapErr<E2 extends AppError>(fn: (error: E) => E2): Result<T, E2>;
-  andThen<U, E2 extends AppError>(
-    fn: (value: T) => Result<U, E2>,
-  ): Result<U, E | E2>;
-  catchTag<Tag extends TagsOf<E>, U = T, E2 extends AppError = never>(
-    tag: Tag,
-    handler: (error: Extract<E, { _tag: Tag }>) => Result<U, E2>,
-  ): Result<T | U, Exclude<E, { _tag: Tag }> | E2>;
-  match<R>(handlers: ExhaustiveMatchHandlers<T, E, R>): R;
-  match<R>(handlers: PartialMatchHandlers<T, E, R>): R;
-  tap(fn: (value: T) => void): Result<T, E>;
-  tapError(fn: (error: E) => void): Result<T, E>;
-  withContext(frame: ContextFrame): Result<T, E>;
-  unwrap(): never;
-  unwrapOr<U>(fallback: U): U;
-  toTask(): TaskResult<T, E>;
+  /** Lets `yield*` stop `gen` with this error. */
+  [Symbol.iterator](): Generator<ResultErr<never, E>, never, unknown>;
   toJSON(): { readonly _format: 'faultline-result'; readonly _version: 1; readonly _type: 'err'; readonly error: SerializedAppError<E['_tag'], E['code'], E['data']> };
 }
 
@@ -77,13 +162,13 @@ function matchErr<T, E extends AppError, R>(
   error: E,
   handlers: MatchHandlers<T, E, R>,
 ): R {
-  // Generic variance: MatchHandlers union must be narrowed to access tag-keyed handler
-  const specificHandler = (handlers as Partial<Record<E['_tag'], (error: E) => R>>)[
-    error._tag as E['_tag']
-  ];
-
-  if (specificHandler) {
-    return specificHandler(error);
+  // Tags can come from deserialized input, so look up own keys only
+  // ('constructor' is not a handler) and never run the success handler.
+  const tag: string = error._tag;
+  if (tag !== 'ok' && Object.prototype.hasOwnProperty.call(handlers, tag)) {
+    // Generic variance: MatchHandlers union must be narrowed to access tag-keyed handler
+    const handler = (handlers as Partial<Record<string, (error: E) => R>>)[tag];
+    if (handler) return handler(error);
   }
 
   if ('_' in handlers) {
@@ -91,49 +176,47 @@ function matchErr<T, E extends AppError, R>(
   }
 
   throw SystemErrors.Unexpected({
-    message: `Unhandled error tag "${error._tag}". Provide a handler for this tag or add a wildcard "_" handler to catch all unmatched errors.`,
+    message: `Unhandled error tag "${tag}". Provide a handler for this tag or add a wildcard "_" handler to catch all unmatched errors.`,
     name: 'MatchExhaustion',
-  });
+  }).withCause(error);
 }
 
-class OkImpl<T, E extends AppError = never> implements ResultOk<T, E> {
+// The classes use concrete types internally; ok() and err() expose them through ResultMethods.
+class OkImpl<T, E extends AppError = never> {
   readonly _type = 'ok' as const;
 
   constructor(readonly value: T) {}
 
-  map<U>(fn: (value: T) => U): Result<U, E> {
+  map<U>(fn: (value: T) => U): AnyResult {
     return ok(fn(this.value));
   }
 
-  mapErr<E2 extends AppError>(_fn: (error: E) => E2): Result<T, E2> {
-    return ok(this.value);
+  mapErr(): this {
+    return this;
   }
 
-  andThen<U, E2 extends AppError>(fn: (value: T) => Result<U, E2>): Result<U, E | E2> {
+  andThen(fn: (value: T) => AnyResult): AnyResult {
     return fn(this.value);
   }
 
-  catchTag<Tag extends TagsOf<E>, U = T, E2 extends AppError = never>(
-    _tag: Tag,
-    _handler: (error: Extract<E, { _tag: Tag }>) => Result<U, E2>,
-  ): Result<T | U, Exclude<E, { _tag: Tag }> | E2> {
-    return ok(this.value);
+  catchTag(): this {
+    return this;
   }
 
   match<R>(handlers: MatchHandlers<T, E, R>): R {
     return handlers.ok(this.value);
   }
 
-  tap(fn: (value: T) => void): Result<T, E> {
+  tap(fn: (value: T) => void): this {
     fn(this.value);
     return this;
   }
 
-  tapError(_fn: (error: E) => void): Result<T, E> {
+  tapError(): this {
     return this;
   }
 
-  withContext(_frame: ContextFrame): Result<T, E> {
+  withContext(): this {
     return this;
   }
 
@@ -141,12 +224,13 @@ class OkImpl<T, E extends AppError = never> implements ResultOk<T, E> {
     return this.value;
   }
 
-  unwrapOr<U>(_fallback: U): T {
+  unwrapOr(): T {
     return this.value;
   }
 
-  toTask(): TaskResult<T, E> {
-    return TaskResult.fromResult(this);
+  // oxlint-disable-next-line require-yield -- an ok result never interrupts gen
+  *[Symbol.iterator](): Generator<never, T, unknown> {
+    return this.value;
   }
 
   toJSON() {
@@ -159,55 +243,42 @@ class OkImpl<T, E extends AppError = never> implements ResultOk<T, E> {
   }
 }
 
-class ErrImpl<T, E extends AppError> implements ResultErr<T, E> {
+class ErrImpl<T, E extends AppError> {
   readonly _type = 'err' as const;
 
   constructor(readonly error: E) {}
 
-  map<U>(_fn: (value: T) => U): Result<U, E> {
-    return new ErrImpl<U, E>(this.error);
+  map(): this {
+    return this;
   }
 
-  mapErr<E2 extends AppError>(fn: (error: E) => E2): Result<T, E2> {
-    // Generic variance: err() returns ResultErr<never, E2>, widen to Result<T, E2>
-    return err(fn(this.error)) as Result<T, E2>;
+  mapErr(fn: (error: E) => AppError): AnyResult {
+    return err(fn(this.error));
   }
 
-  andThen<U, E2 extends AppError>(
-    _fn: (value: T) => Result<U, E2>,
-  ): Result<U, E | E2> {
-    return new ErrImpl<U, E>(this.error);
+  andThen(): this {
+    return this;
   }
 
-  catchTag<Tag extends TagsOf<E>, U = T, E2 extends AppError = never>(
-    tag: Tag,
-    handler: (error: Extract<E, { _tag: Tag }>) => Result<U, E2>,
-  ): Result<T | U, Exclude<E, { _tag: Tag }> | E2> {
-    if (this.error._tag === tag) {
-      // Discriminated union narrowing: runtime _tag check guarantees Extract<E, {_tag: Tag}>
-      return handler(this.error as Extract<E, { _tag: Tag }>);
-    }
-
-    // Covariance: ErrImpl<T,E> → Result<T|U, Exclude<E,{_tag:Tag}>|E2> — error doesn't match tag, so Exclude is safe
-    return this as unknown as Result<T | U, Exclude<E, { _tag: Tag }> | E2>;
+  catchTag(tag: string, handler: (error: E) => AnyResult): AnyResult {
+    return this.error._tag === tag ? handler(this.error) : err(this.error);
   }
 
   match<R>(handlers: MatchHandlers<T, E, R>): R {
     return matchErr(this.error, handlers);
   }
 
-  tap(_fn: (value: T) => void): Result<T, E> {
+  tap(): this {
     return this;
   }
 
-  tapError(fn: (error: E) => void): Result<T, E> {
+  tapError(fn: (error: E) => void): this {
     fn(this.error);
     return this;
   }
 
-  withContext(frame: ContextFrame): Result<T, E> {
-    // withContext returns AppError<Tag,Code,Data>, narrowing back to E is safe since shape is preserved
-    return err(this.error.withContext(frame) as E) as Result<T, E>;
+  withContext(frame: ContextFrame): AnyResult {
+    return err(this.error.withContext(frame));
   }
 
   unwrap(): never {
@@ -218,8 +289,10 @@ class ErrImpl<T, E extends AppError> implements ResultErr<T, E> {
     return fallback;
   }
 
-  toTask(): TaskResult<T, E> {
-    return TaskResult.fromResult(this);
+  *[Symbol.iterator](): Generator<ResultErr<never, E>, never, unknown> {
+    yield err(this.error);
+    // gen() never resumes after an err
+    throw new TypeError('A Result can only be used with yield* inside gen()');
   }
 
   toJSON() {
@@ -234,139 +307,98 @@ class ErrImpl<T, E extends AppError> implements ResultErr<T, E> {
 
 /** Creates a successful Result containing the given value. */
 export function ok<T>(value: T): ResultOk<T, never> {
-  return new OkImpl(value);
+  // ResultMethods derives its types from `this`, which a class cannot declare; the runtime shape is identical
+  return new OkImpl(value) as unknown as ResultOk<T, never>;
 }
 
 /** Creates a failed Result containing the given AppError. */
 export function err<E extends AppError>(error: E): ResultErr<never, E> {
-  return new ErrImpl(error);
+  // See ok()
+  return new ErrImpl(error) as unknown as ResultErr<never, E>;
 }
 
 /** Returns `true` if the result is Ok. Type-narrows to `ResultOk`. */
-export function isOk<T, E extends AppError>(
-  result: Result<T, E>,
-): result is ResultOk<T, E> {
+export function isOk<R extends AnyResult>(
+  result: R,
+): result is Extract<R, { readonly _type: 'ok' }> {
   return result._type === 'ok';
 }
 
 /** Returns `true` if the result is Err. Type-narrows to `ResultErr`. */
-export function isErr<T, E extends AppError>(
-  result: Result<T, E>,
-): result is ResultErr<T, E> {
+export function isErr<R extends AnyResult>(
+  result: R,
+): result is Extract<R, { readonly _type: 'err' }> {
   return result._type === 'err';
 }
 
 /** Returns `true` if the result is Err with the specified tag. */
-export function isErrTag<
-  T,
-  E extends AppError,
-  Tag extends TagsOf<E>,
->(
-  result: Result<T, E>,
+export function isErrTag<R extends AnyResult, const Tag extends TagsOf<ResultError<R>>>(
+  result: R,
   tag: Tag,
-): result is ResultErr<T, Extract<E, { _tag: Tag }>> {
+): result is R & ResultErr<ResultValue<R>, Extract<ResultError<R>, { _tag: Tag }>> {
   return result._type === 'err' && result.error._tag === tag;
 }
 
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in conditional type inference positions; `unknown` breaks `infer`
-type SuccessTuple<Results extends readonly Result<any, any>[]> = {
-  readonly [K in keyof Results]: Results[K] extends Result<infer T, any> ? T : never;
+type SuccessTuple<Results extends readonly AnyResult[]> = {
+  readonly [K in keyof Results]: ResultValue<Results[K]>;
 };
-
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in conditional type inference positions; `unknown` breaks `infer`
-type ErrorUnion<Results extends readonly Result<any, any>[]> =
-  Results[number] extends Result<any, infer E> ? E : never;
-
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in conditional type inference positions; `unknown` breaks `infer`
-type TaskSuccessTuple<Results extends readonly TaskResult<any, any>[]> = {
-  readonly [K in keyof Results]: Results[K] extends TaskResult<infer T, any> ? T : never;
-};
-
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in conditional type inference positions; `unknown` breaks `infer`
-type TaskErrorUnion<Results extends readonly TaskResult<any, any>[]> =
-  Results[number] extends TaskResult<any, infer E> ? E : never;
 
 /**
  * Collects an array of Results into a single Result.
  * On success, returns an Ok with all values as a tuple.
  * On failure, returns an Err with a CombinedAppError containing all errors.
+ *
+ * For concurrent work, start it and await it first:
+ * `all(await Promise.all([loadUser(id), loadOrders(id)]))`.
  */
 export function all(
   results: readonly [],
 ): Result<readonly [], never>;
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in overload constraint for generic inference
-export function all<const Results extends readonly Result<any, any>[]>(
+export function all<const Results extends readonly AnyResult[]>(
   results: readonly [...Results],
-): [ErrorUnion<Results>] extends [never]
+): [ResultError<Results[number]>] extends [never]
   ? Result<SuccessTuple<Results>, never>
-  : Result<SuccessTuple<Results>, CombinedAppError<ErrorUnion<Results>>>;
-// oxlint-ignore -- typescript/no-explicit-any: `any` required in overload constraint for generic inference
-export function all<const Results extends readonly TaskResult<any, any>[]>(
-  results: readonly [...Results],
-): [TaskErrorUnion<Results>] extends [never]
-  ? TaskResult<TaskSuccessTuple<Results>, never>
-  : TaskResult<TaskSuccessTuple<Results>, CombinedAppError<TaskErrorUnion<Results>>>;
-// oxlint-ignore -- typescript/no-explicit-any: overload implementation must accept all overload signatures
-export function all(
-  results: readonly Result<any, any>[] | readonly TaskResult<any, any>[],
-): Result<readonly unknown[], any> | TaskResult<readonly unknown[], any> {
-  if (results[0] instanceof TaskResult) {
-    return TaskResult.from(async (context) =>
-      Promise.all(
-        (results as readonly TaskResult<unknown, AppError>[]).map((item) =>
-          item.run(context),
-        ),
-      ).then((resolved) => all(resolved as readonly Result<unknown, AppError>[])),
-    );
-  }
-
+  : Result<SuccessTuple<Results>, CombinedAppError<ResultError<Results[number]>>>;
+// oxlint-ignore-next-line typescript/no-explicit-any -- overload implementation must satisfy every signature
+export function all(results: readonly AnyResult[]): any {
   const values: unknown[] = [];
   const errors: { index: number; error: AppError }[] = [];
 
-  for (let i = 0; i < (results as readonly Result<unknown, AppError>[]).length; i++) {
-    const result = (results as readonly Result<unknown, AppError>[])[i]!;
-    if (isOk(result)) {
+  results.forEach((result, index) => {
+    if (result._type === 'ok') {
       values.push(result.value);
+    } else if (result._type === 'err') {
+      errors.push({ index, error: result.error });
     } else {
-      errors.push({ index: i, error: result.error });
+      // Most likely a Promise<Result> that was not awaited
+      throw new TypeError(`all() expects Results, but the value at index ${index} is not one`);
     }
-  }
+  });
 
-  if (errors.length > 0) {
-    return err(combinedError(errors));
-  }
-
-  return ok(values);
+  return errors.length > 0 ? err(combinedError(errors)) : ok(values);
 }
 
 /** Pattern-matches a Result against tag-specific handlers. */
-export function match<T, E extends AppError, R>(
-  result: Result<T, E>,
-  handlers: ExhaustiveMatchHandlers<T, E, R>,
+export function match<S extends AnyResult, R>(
+  result: S,
+  handlers: ExhaustiveMatchHandlers<ResultValue<S>, ResultError<S>, R>,
 ): R;
-export function match<T, E extends AppError, R>(
-  result: Result<T, E>,
-  handlers: PartialMatchHandlers<T, E, R>,
+export function match<S extends AnyResult, R>(
+  result: S,
+  handlers: PartialMatchHandlers<ResultValue<S>, ResultError<S>, R>,
 ): R;
-export function match<T, E extends AppError, R>(
-  result: Result<T, E>,
-  handlers: MatchHandlers<T, E, R>,
-): R {
-  // Overload implementation: handlers is MatchHandlers union, cast to call concrete .match()
-  return result.match(handlers as ExhaustiveMatchHandlers<T, E, R>);
-}
-
-/** Recovers from a specific error tag, returning a new Result. */
-export function catchTag<
-  T,
-  E extends AppError,
-  Tag extends TagsOf<E>,
-  U = T,
-  E2 extends AppError = never,
+export function match<S extends AnyResult, A, B>(
+  result: S,
+  handlers: WildcardHandlers<ResultValue<S>, ResultError<S>, A, B>,
+): A | B;
+export function match<
+  S extends AnyResult,
+  const H extends MatchHandlers<ResultValue<S>, ResultError<S>, unknown>,
 >(
-  result: Result<T, E>,
-  tag: Tag,
-  handler: (error: Extract<E, { _tag: Tag }>) => Result<U, E2>,
-): Result<T | U, Exclude<E, { _tag: Tag }> | E2> {
-  return result.catchTag(tag, handler);
+  result: S,
+  handlers: H & NoUnknownHandlers<H, ResultError<S>>,
+): HandlerReturn<H>;
+// oxlint-ignore-next-line typescript/no-explicit-any -- overload implementation must satisfy every signature
+export function match(result: AnyResult, handlers: any): unknown {
+  return result.match(handlers);
 }

@@ -42,7 +42,7 @@ export interface FunctionEntry {
   readonly exported: boolean;
   readonly isAsync: boolean;
   readonly returnType: string;
-  readonly resultKind?: 'Result' | 'TaskResult';
+  readonly resultKind?: 'Result';
   readonly calls: readonly string[];
 }
 
@@ -614,11 +614,7 @@ function createFunctionEntry(
     ts.TypeFormatFlags.NoTruncation,
   );
 
-  const resultKind = returnType.includes('TaskResult<')
-    ? 'TaskResult'
-    : returnType.includes('Result<')
-      ? 'Result'
-      : undefined;
+  const resultKind = returnType.includes('Result<') ? 'Result' : undefined;
 
   const calls = new Set<string>();
 
@@ -891,7 +887,7 @@ function _extractErrorTagsFromType(checker: ts.TypeChecker, type: ts.Type): stri
 /**
  * Extracts error tags from a function call's return type.
  *
- * Handles: TypedPromise<T, E>, Promise<Result<T, E>>, Result<T, E>, TaskResult<T, E>
+ * Handles: TypedPromise<T, E>, Promise<Result<T, E>>, Result<T, E>
  * Returns the error tags from the E position.
  */
 function extractErrorTagsFromCallReturnType(
@@ -905,7 +901,6 @@ function extractErrorTagsFromCallReturnType(
 
   // For TypedPromise<T, E> — the error type E is embedded in the Promise-like type.
   // For Result<T, E> — E is the second type argument.
-  // For TaskResult<T, E> — E is the second type argument.
   // We look for any type in the structure that has _tag.
   //
   // Strategy: recursively search all type arguments for types that have _tag.
@@ -1064,7 +1059,7 @@ function findNarrowErrorCalls(catchBlock: ts.Block): ts.CallExpression[] {
  *
  * For each try/catch block:
  * 1. Collects all function calls in the try block
- * 2. Extracts error tags from their return types (TypedPromise, Result, TaskResult)
+ * 2. Extracts error tags from their return types (TypedPromise, Result)
  * 3. Finds narrowError() calls in the catch block
  * 4. Compares: are all error tags covered by the narrowError sources?
  * 5. Emits diagnostics for any gaps

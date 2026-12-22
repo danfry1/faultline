@@ -71,7 +71,8 @@
         <a href="#collecting-errors">Collecting Errors (all)</a>
 
         <h4>Going Deeper</h4>
-        <a href="#task-result">Async Pipelines (TaskResult)</a>
+        <a href="#attempt">Code That Throws</a>
+        <a href="#gen">Several Steps</a>
         <a href="#boundaries">Error Boundaries</a>
         <a href="#serialization">Serialization</a>
         <a href="#context-frames">Context Frames</a>
@@ -89,7 +90,6 @@
         <h4>API Reference</h4>
         <a href="#api-errors">Error Definition</a>
         <a href="#api-result">Result</a>
-        <a href="#api-task">TaskResult</a>
         <a href="#api-handling">Error Handling</a>
         <a href="#api-boundaries">Boundaries</a>
         <a href="#api-serial">Serialization</a>
@@ -343,14 +343,14 @@ try {
 import type { TypedPromise, Infer } from 'faultline';
 
 // Declares only NotFound...
-async function getUser(id: string): TypedPromise<User, Infer<typeof UserErrors.NotFound>> {
+const getUser: (id: string) => TypedPromise<User, Infer<typeof UserErrors.NotFound>> = async (id) => {
   const user = await db.get(id);
   if (!user) throw UserErrors.NotFound({ userId: id });
   if (!user.active) throw UserErrors.Unauthorized();
   //                      ⚠ faultline/throw-type-mismatch:
   //                        Unauthorized thrown but not declared in TypedPromise
   return user;
-}
+};
         </code>
       </div>
 
@@ -367,18 +367,19 @@ async function getUser(id: string): TypedPromise<User, Infer<typeof UserErrors.N
         <code>
 import type { TypedPromise, Infer } from 'faultline';
 
-async function getUser(
+// TypeScript only allows Promise as an async function's return type, so annotate the variable
+const getUser: (
   id: string,
-): TypedPromise<User, Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized>> {
+) => TypedPromise<User, Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized>> = async (id) => {
   const user = await db.get(id);
   if (!user) throw UserErrors.NotFound({ userId: id });
   if (!user.active) throw UserErrors.Unauthorized();
   return user;
-}
+};
 
 // The .catch() handler receives the typed error union
 const user = await getUser('42').catch((e) => {
-  // e: Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized>
+  // e: Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized> | Error
 });
         </code>
       </div>
@@ -537,43 +538,81 @@ const result = all([
         </div>
       </div>
 
-      <h2 id="task-result">Async Pipelines (TaskResult)</h2>
+      <h2 id="attempt">Code That Throws</h2>
 
-      <p><code>attemptAsync</code> wraps promise-based code as a <code>TaskResult</code> — a lazy async computation that runs on <code>.run()</code>:</p>
+      <p><code>attempt</code> and <code>attemptAsync</code> turn code that throws, yours or a library's, into a <code>Result</code>:</p>
 
       <div class="code-block">
         <button class="code-copy">Copy</button>
         <code>
-import { attemptAsync } from 'faultline';
+import { attempt, attemptAsync } from 'faultline';
 
-const task = attemptAsync(
-  async (signal) => {
-    const res = await fetch(`/api/users/${id}`, { signal });
-    if (!res.ok) throw new Error(`HTTP ${res.status}`);
-    return res.json() as Promise<User>;
-  },
-  { mapUnknown: (thrown) => UserErrors.NotFound({ userId: id }) },
+const parsed = attempt(() =&gt; JSON.parse(raw) as unknown);
+// Result&lt;unknown, System.Unexpected&gt;
+
+const user = await attemptAsync(() =&gt; db.users.create({ email }), {
+  // Name the failures you expect. Return undefined for the rest.
+  mapUnknown: (thrown) =&gt;
+    isUniqueViolation(thrown)
+      ? UserErrors.InvalidEmail({ email, reason: 'already registered' })
+      : undefined,
+});
+// Result&lt;User, User.InvalidEmail | System.Unexpected&gt;
+        </code>
+      </div>
+
+      <p>Whatever was thrown is kept as the error's <code>.cause</code>.</p>
+
+      <p>Pass a <code>signal</code> to stop waiting. Only then can the result be <code>System.Cancelled</code> or <code>System.Timeout</code>, so only then are they in its type:</p>
+
+      <div class="code-block">
+        <button class="code-copy">Copy</button>
+        <code>
+const response = await attemptAsync(
+  (signal) =&gt; fetch(`/api/users/${id}`, { signal }),
+  { signal: AbortSignal.timeout(5_000) },
 );
-// TaskResult<User, User.NotFound | System.Cancelled>
-
-const result = await task
-  .map(user => user.name)
-  .withContext({ layer: 'service', operation: 'getUser' })
-  .run({ signal: controller.signal });
+// Result&lt;Response, System.Unexpected | System.Cancelled | System.Timeout&gt;
         </code>
       </div>
 
-      <p><code>attempt</code> does the same for synchronous code:</p>
+      <p>Aborting stops the wait, not the work. Hand the signal to whatever does the work, as above, or a cancelled call can still commit its write.</p>
+
+      <h2 id="gen">Several Steps</h2>
+
+      <p>Async functions that can fail return <code>Promise&lt;Result&gt;</code>. There is no separate async type to learn. Use early returns, as in Stage 3, or <code>gen</code> when there are more than a couple of steps:</p>
 
       <div class="code-block">
         <button class="code-copy">Copy</button>
         <code>
-const result = attempt(() => JSON.parse(raw));
-// Result<unknown, System.Unexpected>
+import { gen, err } from 'faultline';
+
+const checkout = (userId: string, cartId: string) =&gt;
+  gen(async function* () {
+    const user = yield* await findUser(userId);
+    const cart = yield* await loadCart(cartId);
+    if (cart.total === 0) return err(CartErrors.Empty());
+
+    const charge = yield* await chargeCard(user, cart.total);
+    return { user, charge };
+  });
+// Promise&lt;Result&lt;{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined&gt;&gt;
         </code>
       </div>
 
-      <p>TaskResult is lazy — nothing runs until <code>.run()</code>. It supports <code>AbortSignal</code> for cancellation, and <code>.map()</code>, <code>.andThen()</code>, <code>.catchTag()</code>, and <code>.withContext()</code> all work the same as on Result.</p>
+      <p><code>yield*</code> unwraps a success and stops at the first error, which <code>gen</code> returns. The error types of every step are collected for you. Steps without I/O work the same way with <code>function*</code> and no <code>await</code>. <code>finally</code> blocks run when a step fails.</p>
+
+      <p>Run independent steps concurrently with <code>all</code>:</p>
+
+      <div class="code-block">
+        <button class="code-copy">Copy</button>
+        <code>
+const loaded = all(await Promise.all([findUser(userId), loadCart(cartId)]));
+// Result&lt;readonly [User, Cart], System.Combined&gt;
+        </code>
+      </div>
+
+      <p><strong>Exceptions are not errors.</strong> A throw inside <code>gen</code>, or in a function passed to <code>.map()</code>, propagates like any other exception. Results are for failures you expect; a bug should still crash loudly. Wrap calls that throw in <code>attempt</code>.</p>
 
       <!-- ── Error Boundaries ──────────────────────────────── -->
 
@@ -674,18 +713,16 @@ error.withContext({
 import { configureErrors } from 'faultline';
 
 configureErrors({
-  captureStack: false, // disable in production for performance
   redactPaths: [
-    'data.password',
-    'data.token',
-    'context.*.meta.apiKey', // wildcards supported
+    '**.password', // ** = redact this key at any depth
+    '**.token',
   ],
 });
 // serializeError() now replaces matched paths with '[REDACTED]'
         </code>
       </div>
 
-      <p>Stack capture defaults to <code>true</code> in development and <code>false</code> when <code>NODE_ENV=production</code>. Redaction paths support wildcards and are applied during serialization — the original error data is never mutated.</p>
+      <p>Stacks are captured in every environment; <code>captureStack: false</code> turns that off. Redaction paths support wildcards and are applied during serialization — the original error data is never mutated.</p>
 
       <!-- ── System Errors ─────────────────────────────────── -->
 
@@ -1037,10 +1074,6 @@ function getUser(id: string): Promise<User> {
               <td>Exhaustive or partial pattern match</td>
             </tr>
             <tr>
-              <td><code>catchTag(result, tag, handler)</code></td>
-              <td>Handle one error tag, remove it from the type</td>
-            </tr>
-            <tr>
               <td><code>all(results)</code></td>
               <td>Collect all results; combine errors on failure</td>
             </tr>
@@ -1096,59 +1129,12 @@ function getUser(id: string): Promise<User> {
               <td>Extract value or use fallback</td>
             </tr>
             <tr>
-              <td><code>.toTask()</code></td>
-              <td>Convert to a lazy <code>TaskResult</code></td>
-            </tr>
-            <tr>
               <td><code>.toJSON()</code></td>
               <td>Serialize to JSON-safe object</td>
             </tr>
           </tbody>
         </table>
       </div>
-
-      <!-- ── API: TaskResult ───────────────────────────────── -->
-
-      <h2 id="api-task">TaskResult</h2>
-
-      <div class="docs-table-wrap">
-        <table>
-          <thead>
-            <tr>
-              <th>Export</th>
-              <th>Description</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr>
-              <td><code>TaskResult.from(executor)</code></td>
-              <td>Create from an async executor</td>
-            </tr>
-            <tr>
-              <td><code>TaskResult.fromResult(result)</code></td>
-              <td>Wrap an existing Result</td>
-            </tr>
-            <tr>
-              <td><code>TaskResult.fromPromise(factory)</code></td>
-              <td>Create from a promise factory</td>
-            </tr>
-            <tr>
-              <td><code>TaskResult.ok(value)</code></td>
-              <td>Create a successful TaskResult</td>
-            </tr>
-            <tr>
-              <td><code>TaskResult.err(error)</code></td>
-              <td>Create a failed TaskResult</td>
-            </tr>
-            <tr>
-              <td><code>.run(options?)</code></td>
-              <td>Execute the task, returns <code>Promise&lt;Result&gt;</code></td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-
-      <p>TaskResult supports <code>.map()</code>, <code>.mapErr()</code>, <code>.andThen()</code>, <code>.catchTag()</code>, <code>.match()</code>, and <code>.withContext()</code> — same API as Result.</p>
 
       <!-- ── API: Error Handling ────────────────────────────── -->
 
@@ -1169,7 +1155,11 @@ function getUser(id: string): Promise<User> {
             </tr>
             <tr>
               <td><code>attemptAsync(fn, options?)</code></td>
-              <td>Wrap async code — returns <code>TaskResult</code> with AbortSignal support</td>
+              <td>Wrap async code — returns <code>Promise&lt;Result&gt;</code>, with an optional <code>signal</code></td>
+            </tr>
+            <tr>
+              <td><code>gen(function* () { … })</code></td>
+              <td>Runs steps that return Results; <code>yield*</code> unwraps a value or stops at the first error</td>
             </tr>
             <tr>
               <td><code>fromUnknown(thrown, options?)</code></td>
@@ -1225,6 +1215,10 @@ function getUser(id: string): Promise<User> {
             </tr>
           </thead>
           <tbody>
+            <tr>
+              <td><code>toProblemDetails(thrown, options?)</code></td>
+              <td>A client-safe RFC 9457 body: no cause, data or stack</td>
+            </tr>
             <tr>
               <td><code>serializeError(error)</code></td>
               <td>Convert <code>AppError</code> to JSON-safe object</td>

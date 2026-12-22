@@ -1,4 +1,4 @@
-export type RuleName = 'no-raw-throw' | 'throw-type-mismatch' | 'uncovered-catch';
+export type RuleName = 'no-raw-throw' | 'no-unused-result' | 'throw-type-mismatch' | 'uncovered-catch';
 
 export interface RuleExpectation {
   rule: RuleName;

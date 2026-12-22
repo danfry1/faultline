@@ -7,9 +7,6 @@ import {
   narrowError,
   isErrorTag,
   typedAsync,
-  TaskResult,
-  ok,
-  attemptAsync,
   type TypedPromise,
   type Infer,
 } from '../src/index';
@@ -177,91 +174,5 @@ describe('typedAsync', () => {
     });
 
     expect(fallback.name).toBe('Guest');
-  });
-});
-
-describe('TaskResult.fromPromise laziness', () => {
-  test('factory is not called until run()', async () => {
-    let called = false;
-    const task = TaskResult.fromPromise(() => {
-      called = true;
-      return Promise.resolve(ok('done'));
-    });
-    expect(called).toBe(false);
-    await task.run();
-    expect(called).toBe(true);
-  });
-
-  test('factory is called on each run()', async () => {
-    let callCount = 0;
-    const task = TaskResult.fromPromise(() => {
-      callCount++;
-      return Promise.resolve(ok(callCount));
-    });
-    await task.run();
-    await task.run();
-    expect(callCount).toBe(2);
-  });
-});
-
-describe('AbortError classification', () => {
-  test('unrelated AbortError is NOT classified as cancellation', async () => {
-    const controller = new AbortController();
-    // signal is NOT aborted — a downstream service throws AbortError independently
-    const task = attemptAsync(async () => {
-      throw new DOMException('remote timeout', 'AbortError');
-    });
-    const result = await task.run({ signal: controller.signal });
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      // Should be wrapped as Unexpected, NOT Cancelled
-      expect(result.error._tag).toBe('System.Unexpected');
-    }
-  });
-
-  test('actual signal abort IS classified as cancellation', async () => {
-    const controller = new AbortController();
-    controller.abort('stopped');
-    const task = attemptAsync(async () => {
-      await new Promise((r) => setTimeout(r, 100));
-      return 'done';
-    });
-    const result = await task.run({ signal: controller.signal });
-    expect(isErr(result)).toBe(true);
-    if (isErr(result)) {
-      expect(result.error._tag).toBe('System.Cancelled');
-    }
-  });
-});
-
-describe('abort signal cleanup', () => {
-  test('completed task does not leak abort listeners', async () => {
-    const controller = new AbortController();
-    const task = attemptAsync(async () => 'done');
-
-    // Track listener add/remove calls via spy
-    let addCount = 0;
-    let removeCount = 0;
-    const origAdd = controller.signal.addEventListener.bind(controller.signal);
-    const origRemove = controller.signal.removeEventListener.bind(controller.signal);
-    controller.signal.addEventListener = (...args: Parameters<typeof origAdd>) => {
-      addCount++;
-      return origAdd(...args);
-    };
-    controller.signal.removeEventListener = (...args: Parameters<typeof origRemove>) => {
-      removeCount++;
-      return origRemove(...args);
-    };
-
-    for (let i = 0; i < 10; i++) {
-      await task.run({ signal: controller.signal });
-    }
-
-    // Every listener added should have been removed
-    expect(addCount).toBe(10);
-    expect(removeCount).toBe(10);
-
-    controller.abort();
-    expect(controller.signal.aborted).toBe(true);
   });
 });

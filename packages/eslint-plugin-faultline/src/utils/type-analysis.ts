@@ -7,7 +7,7 @@ import ts from 'typescript';
  * returns `['User.NotFound', 'User.Unauthorized']`.
  *
  * Handles: direct AppError types, union types, type arguments from
- * TypedPromise<T, E>, Result<T, E>, TaskResult<T, E>, and Promise<Result<T, E>>.
+ * TypedPromise<T, E>, Result<T, E>, and Promise<Result<T, E>>.
  */
 export function extractErrorTagsFromType(
   checker: ts.TypeChecker,

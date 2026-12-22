@@ -1,179 +1,142 @@
 import type { AppError } from './error';
-import { type Result, ok, err } from './result';
-import { SystemErrors } from './system-errors';
-import type { UnexpectedError } from './system-errors';
-import { TaskResult } from './task-result';
+import { wrapAsUnexpected } from './from-unknown';
+import { safeGet } from './redaction';
+import { err, ok } from './result';
+import type { Result } from './result';
+import { abortError } from './system-errors';
+import type { CancelledError, TimeoutError, UnexpectedError } from './system-errors';
 
-export interface AttemptOptions<E extends AppError> {
-  readonly mapUnknown?: (thrown: unknown) => E;
+export interface AttemptOptions<M extends AppError | undefined = undefined> {
+  /**
+   * Turns what was thrown into one of your errors. Return `undefined` for
+   * anything you don't recognize, and it becomes `System.Unexpected`.
+   *
+   * What was thrown is attached as the cause, unless the error already has one.
+   */
+  readonly mapUnknown?: (thrown: unknown) => M;
 }
 
 export interface AttemptAsyncOptions<
-  E extends AppError,
-  C extends AppError = ReturnType<typeof SystemErrors.Cancelled>,
-> {
-  readonly mapUnknown?: (thrown: unknown) => E;
-  readonly mapAbort?: (reason: unknown) => C;
+  M extends AppError | undefined = undefined,
+  S extends AbortSignal | undefined = undefined,
+> extends AttemptOptions<M> {
+  /** Stops waiting when aborted, with `System.Timeout` or `System.Cancelled`. */
+  readonly signal?: S;
 }
 
-function wrapAsUnexpected(thrown: unknown): UnexpectedError {
-  const message = thrown instanceof Error ? thrown.message : typeof thrown === 'string' ? thrown : 'Unexpected error';
-  const name = thrown instanceof Error ? thrown.name : undefined;
-  const error = SystemErrors.Unexpected({ name, message });
-  // withCause returns AppError<Tag,Code,Data>, narrowing to UnexpectedError is safe since we created it via SystemErrors.Unexpected
-  return (thrown !== null && thrown !== undefined ? error.withCause(thrown) : error) as UnexpectedError;
+/** The mapped error, plus `System.Unexpected` if the mapper may decline (or there is none). */
+type Mapped<M> = Exclude<M, undefined> | (undefined extends M ? UnexpectedError : never);
+
+/** Aborting is only a possible outcome when a signal is passed. */
+type Aborted<S> = [S] extends [undefined] ? never : CancelledError | TimeoutError;
+
+/** `attempt` cannot catch a rejection: an async function belongs in `attemptAsync`. */
+type NotPromise<T> = 0 extends 1 & T ? unknown : T extends PromiseLike<unknown> ? never : unknown;
+
+function toError(
+  thrown: unknown,
+  mapUnknown: ((thrown: unknown) => AppError | undefined) | undefined,
+): AppError {
+  const mapped = mapUnknown?.(thrown);
+  if (!mapped) return wrapAsUnexpected(thrown);
+
+  // Keep the original reachable, so `() => Errors.Failed()` does not discard what went wrong
+  const keep = mapped === thrown || mapped.cause !== undefined || thrown === undefined || thrown === null;
+  return keep ? mapped : mapped.withCause(thrown);
 }
 
 /**
- * Runs a synchronous function and captures thrown exceptions as typed errors.
+ * Runs a synchronous function and captures what it throws as a typed error.
  *
  * @example
  * ```ts
- * const result = attempt(() => JSON.parse(input));
+ * const parsed = attempt(() => JSON.parse(input) as unknown);
+ * // Result<unknown, System.Unexpected>
+ *
+ * const config = attempt(() => JSON.parse(input) as Config, {
+ *   mapUnknown: () => ConfigErrors.Invalid({ path }),
+ * });
+ * // Result<Config, Config.Invalid>
  * ```
  */
-export function attempt<T>(fn: () => T): Result<T, UnexpectedError>;
-export function attempt<T, E extends AppError>(fn: () => T, options: AttemptOptions<E>): Result<T, E>;
-export function attempt<T, E extends AppError>(
-  fn: () => T,
-  options?: AttemptOptions<E>,
-): Result<T, E | UnexpectedError> {
-  const mapUnknown = options?.mapUnknown ?? wrapAsUnexpected;
-
+export function attempt<T, M extends AppError | undefined = undefined>(
+  fn: () => T & NotPromise<T>,
+  options?: AttemptOptions<M>,
+): Result<T, Mapped<M>>;
+export function attempt(
+  fn: () => unknown,
+  options: AttemptOptions<AppError | undefined> = {},
+): Result<unknown, AppError> {
   try {
     return ok(fn());
   } catch (thrown) {
-    return err(mapUnknown(thrown));
+    return err(toError(thrown, options.mapUnknown));
   }
-}
-
-function createAbortSignalRace(signal: AbortSignal): { promise: Promise<never>; cleanup: () => void } {
-  let listener: (() => void) | undefined;
-
-  const promise = new Promise<never>((_, reject) => {
-    if (signal.aborted) {
-      reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
-      return;
-    }
-
-    listener = () => {
-      reject(signal.reason ?? new DOMException('The operation was aborted', 'AbortError'));
-    };
-
-    signal.addEventListener('abort', listener, { once: true });
-  });
-
-  const cleanup = () => {
-    if (listener) {
-      signal.removeEventListener('abort', listener);
-      listener = undefined;
-    }
-  };
-
-  return { promise, cleanup };
-}
-
-function isAbortSignalReason(signal: AbortSignal | undefined, thrown: unknown): boolean {
-  if (!signal || !signal.aborted) {
-    return false;
-  }
-
-  // Signal is aborted — check if thrown matches the signal's reason
-  if (thrown === signal.reason) {
-    return true;
-  }
-
-  // Some environments don't set signal.reason but throw a DOMException/Error named 'AbortError'
-  if (thrown instanceof DOMException && thrown.name === 'AbortError') {
-    return true;
-  }
-
-  return thrown instanceof Error && thrown.name === 'AbortError';
-}
-
-function defaultAbortMapper(
-  reason: unknown,
-): ReturnType<typeof SystemErrors.Cancelled> {
-  return SystemErrors.Cancelled({
-    reason:
-      typeof reason === 'string'
-        ? reason
-        : reason instanceof Error
-          ? reason.message
-          : 'aborted',
-  });
 }
 
 /**
- * Runs an async function and captures thrown exceptions as typed errors.
+ * Runs an async function and captures what it throws or rejects with as a typed error.
  *
- * Cancellation is **cooperative**, not preemptive. When the `AbortSignal` passed
- * to `.run({ signal })` aborts, the caller stops *waiting* and gets
- * `System.Cancelled` — but the in-flight work keeps running unless your function
- * honors the signal itself. Always thread `signal` into the actual work (e.g.
- * `fetch(url, { signal })`) if you need the work, and its side effects, to stop.
- * Otherwise a "cancelled" call can still commit its write.
+ * Pass a `signal` to stop waiting when it aborts. The result is then
+ * `System.Timeout` if the signal came from `AbortSignal.timeout()`, otherwise
+ * `System.Cancelled`. Work is not started if the signal is already aborted.
+ *
+ * Aborting stops the *wait*, not the work: hand the signal to whatever does the
+ * work (`fetch(url, { signal })`), or a "cancelled" call can still commit its write.
  *
  * @example
  * ```ts
- * const task = attemptAsync(async (signal) => {
- *   const response = await fetch(url, { signal }); // signal threaded through
- *   return response.json();
- * });
- * const result = await task.run({ signal: controller.signal });
+ * const user = await attemptAsync(
+ *   (signal) => fetch(url, { signal }).then((res) => res.json() as Promise<User>),
+ *   { signal: AbortSignal.timeout(5_000) },
+ * );
+ * // Result<User, System.Unexpected | System.Cancelled | System.Timeout>
  * ```
  */
-export function attemptAsync<T>(
-  fn: ((signal?: AbortSignal) => Promise<T>) | (() => Promise<T>),
-): TaskResult<T, UnexpectedError | ReturnType<typeof SystemErrors.Cancelled>>;
 export function attemptAsync<
   T,
-  E extends AppError,
-  C extends AppError = ReturnType<typeof SystemErrors.Cancelled>,
+  M extends AppError | undefined = undefined,
+  S extends AbortSignal | undefined = undefined,
 >(
-  fn: ((signal?: AbortSignal) => Promise<T>) | (() => Promise<T>),
-  options: AttemptAsyncOptions<E, C>,
-): TaskResult<T, E | C>;
-export function attemptAsync<
-  T,
-  E extends AppError = UnexpectedError,
-  C extends AppError = ReturnType<typeof SystemErrors.Cancelled>,
->(
-  fn: ((signal?: AbortSignal) => Promise<T>) | (() => Promise<T>),
-  options?: AttemptAsyncOptions<E, C>,
-): TaskResult<T, E | C | UnexpectedError> {
-  const mapUnknown = options?.mapUnknown ?? wrapAsUnexpected;
-  const mapAbort =
-    // Generic variance: mapAbort option type is wider than C, cast to align with overload return type
-    (options?.mapAbort as ((reason: unknown) => C) | undefined) ??
-    // Generic variance: defaultAbortMapper returns SystemErrors.Cancelled, cast to C which defaults to that type
-    ((reason: unknown) => defaultAbortMapper(reason) as C);
+  fn: (signal: S) => PromiseLike<T>,
+  options?: AttemptAsyncOptions<M, S>,
+): Promise<Result<T, Mapped<M> | Aborted<S>>>;
+export async function attemptAsync(
+  fn: (signal: AbortSignal | undefined) => PromiseLike<unknown>,
+  options: AttemptAsyncOptions<AppError | undefined, AbortSignal | undefined> = {},
+): Promise<Result<unknown, AppError>> {
+  const { signal, mapUnknown } = options;
 
-  return TaskResult.from(async ({ signal }): Promise<Result<T, E | C | UnexpectedError>> => {
-    let cleanup: (() => void) | undefined;
-    try {
-      const promise = Promise.resolve().then(() =>
-        // Overload implementation: fn accepts optional signal, cast union to concrete signature
-        (fn as (signal?: AbortSignal) => Promise<T>)(signal),
-      );
+  // Don't start work the caller has already given up on
+  if (signal?.aborted) return err(abortError(signal.reason));
 
-      if (signal) {
-        const race = createAbortSignalRace(signal);
-        cleanup = race.cleanup;
-        const value = await Promise.race([promise, race.promise]);
-        return ok(value);
-      }
+  let stopListening = (): void => {};
+  try {
+    if (!signal) return ok(await fn(undefined));
 
-      const value = await promise;
-      return ok(value);
-    } catch (thrown) {
-      if (isAbortSignalReason(signal, thrown)) {
-        return err(mapAbort(signal?.reason ?? thrown));
-      }
+    const aborted = new Promise<never>((_, reject) => {
+      const onAbort = (): void => reject(signal.reason);
+      signal.addEventListener('abort', onAbort, { once: true });
+      stopListening = () => signal.removeEventListener('abort', onAbort);
+    });
+    // Never awaited if `fn` throws synchronously after aborting
+    aborted.catch(() => {});
 
-      return err(mapUnknown(thrown));
-    } finally {
-      cleanup?.();
-    }
-  });
+    return ok(await Promise.race([fn(signal), aborted]));
+  } catch (thrown) {
+    return err(causedByAbort(signal, thrown) ? abortError(signal?.reason) : toError(thrown, mapUnknown));
+  } finally {
+    stopListening();
+  }
+}
+
+function causedByAbort(signal: AbortSignal | undefined, thrown: unknown): boolean {
+  if (!signal?.aborted) return false;
+  if (thrown === signal.reason) return true;
+
+  // Some APIs reject with their own AbortError instead of the reason.
+  // Checked by name because DOMException is not defined in every runtime.
+  return (
+    typeof thrown === 'object' && thrown !== null && safeGet(thrown, 'name') === 'AbortError'
+  );
 }

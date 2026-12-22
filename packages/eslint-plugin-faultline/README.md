@@ -39,11 +39,11 @@ export default tseslint.config({
 
 Faultline is adopted in stages — the presets mirror that path. Start with `recommended` and tighten as you go.
 
-| Preset | Stage | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
-|---|---|---|---|---|
-| `recommended` | 1 — typed factories | `warn` (allows `throw AppError`) | off | off |
-| `strict` | 2 — handle errors in catches | `warn` | `warn` | `error` |
-| `all` | 3 — Result types everywhere | `error` (no throws) | `error` | `error` |
+| Preset | Stage | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
+|---|---|---|---|---|---|
+| `recommended` | 1 — typed factories | `error` | `warn` (allows `throw AppError`) | off | off |
+| `strict` | 2 — handle errors in catches | `error` | `warn` | `warn` | `error` |
+| `all` | 3 — Result types everywhere | `error` | `error` (no throws) | `error` | `error` |
 
 Apply a preset by spreading it into your config (`...faultline.configs.strict`), or wire rules individually:
 
@@ -55,6 +55,7 @@ export default [
     files: ['**/*.ts'],
     plugins: { faultline },
     rules: {
+      'faultline/no-unused-result': 'error',
       'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
       'faultline/uncovered-catch': 'warn',
       'faultline/throw-type-mismatch': 'error',
@@ -64,6 +65,10 @@ export default [
 ```
 
 ## Rules
+
+### `no-unused-result`
+
+Reports a `Result` or `Promise<Result>` that nothing receives, such as `await save(order);`. An error returned as a value is easy to drop without noticing, and TypeScript does not warn. Handle it, return it, log it with `.tapError(…)`, or write `void save(order)` to discard it on purpose.
 
 ### `no-raw-throw`
 

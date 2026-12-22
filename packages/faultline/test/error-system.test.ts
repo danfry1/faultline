@@ -3,10 +3,8 @@ import { describe, expect, test } from 'bun:test';
 import {
   SERIALIZED_ERROR_FORMAT_VERSION,
   SystemErrors,
-  TaskResult,
   all,
   attempt,
-  attemptAsync,
   combinedError,
   deserializeError,
   deserializeResult,
@@ -67,12 +65,12 @@ describe('error definition', () => {
     expect(error.data).toBeUndefined();
   });
 
-  test('factory with data throws TypeError if no argument provided', () => {
-    expect(() => (UserErrors.NotFound as Function)()).toThrow(TypeError);
+  test('a factory called without its data still produces the error', () => {
+    expect((UserErrors.NotFound as Function)()._tag).toBe('User.NotFound');
   });
 
-  test('factory without data throws TypeError if argument provided', () => {
-    expect(() => (UserErrors.Unauthorized as Function)({ extra: true })).toThrow(TypeError);
+  test('a factory without data ignores arguments, so it can be passed as a callback', () => {
+    expect((UserErrors.Unauthorized as Function)({ extra: true }).data).toBeUndefined();
   });
 
   test('defineError (single) with message-only works at runtime', () => {
@@ -176,84 +174,6 @@ describe('result', () => {
   });
 });
 
-describe('task result', () => {
-  test('supports async chaining', async () => {
-    const task = TaskResult.ok('123')
-      .map((value) => Number(value))
-      .andThenTask((value) => TaskResult.ok({ id: value }))
-      .map((value) => ({ ...value, ok: true }));
-
-    const result = await task.run();
-
-    expect(isOk(result)).toBe(true);
-
-    if (isOk(result)) {
-      expect(result.value).toEqual({ id: 123, ok: true });
-    }
-  });
-
-  test('attemptAsync captures rejected promises', async () => {
-    const task = attemptAsync(async () => {
-      throw new Error('network');
-    });
-
-    const result = await task.run();
-
-    expect(isErr(result)).toBe(true);
-
-    if (isErr(result)) {
-      expect(result.error._tag).toBe('System.Unexpected');
-      expect(result.error.message).toBe('network');
-    }
-  });
-
-  test('is lazy and supports cooperative cancellation', async () => {
-    let executions = 0;
-
-    const task = TaskResult.from(async ({ signal }) => {
-      executions += 1;
-
-      if (signal?.aborted) {
-        return err(
-          SystemErrors.Cancelled({
-            reason: 'pre-aborted',
-          }),
-        );
-      }
-
-      return ok(executions);
-    });
-
-    expect(executions).toBe(0);
-
-    const first = await task.run();
-    const second = await task.run();
-
-    expect(isOk(first)).toBe(true);
-    expect(isOk(second)).toBe(true);
-    expect(executions).toBe(2);
-
-    const controller = new AbortController();
-    controller.abort('stopped');
-
-    const cancelledTask = attemptAsync(async (signal) => {
-      await new Promise((resolve) => setTimeout(resolve, 20));
-      if (signal?.aborted) {
-        throw signal.reason;
-      }
-      return 'never';
-    });
-
-    const cancelled = await cancelledTask.run({ signal: controller.signal });
-
-    expect(isErr(cancelled)).toBe(true);
-
-    if (isErr(cancelled)) {
-      expect(cancelled.error._tag).toBe('System.Cancelled');
-    }
-  });
-});
-
 describe('all', () => {
   test('accumulates sync errors', () => {
     const result = all([
@@ -270,17 +190,6 @@ describe('all', () => {
       expect(result.error.data.errors[0]!.index).toBe(1);
       expect(result.error.data.errors[1]!.index).toBe(2);
     }
-  });
-
-  test('accumulates async errors', async () => {
-    const task = all([
-      TaskResult.ok('name'),
-      TaskResult.err(UserErrors.NotFound({ userId: '2' })),
-    ] as const);
-
-    const result = await task.run();
-
-    expect(isErr(result)).toBe(true);
   });
 
   test('handles empty tuples', () => {

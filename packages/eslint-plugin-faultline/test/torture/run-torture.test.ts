@@ -38,6 +38,7 @@ function lintFile(filePath: string) {
         plugins: { faultline },
         rules: {
           'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
+          'faultline/no-unused-result': 'error',
           'faultline/throw-type-mismatch': 'error',
           'faultline/uncovered-catch': 'error',
         },
