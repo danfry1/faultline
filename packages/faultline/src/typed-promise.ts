@@ -46,14 +46,14 @@ export interface TypedPromise<T, E extends AppError = never>
  *
  * Accepts error factories, error groups, or arrays of either.
  */
-type ErrorSource =
+export type ErrorSource =
   | { readonly [ErrorOutput]: unknown }
   | readonly { readonly [ErrorOutput]: unknown }[];
 
 /**
  * Extracts the AppError union from one or more error sources.
  */
-type InferErrors<T extends ErrorSource> = T extends readonly (infer Item)[]
+export type InferErrors<T extends ErrorSource> = T extends readonly (infer Item)[]
   ? Item extends { readonly [ErrorOutput]: infer O }
     ? O
     : never
@@ -107,21 +107,16 @@ export function narrowError<S extends ErrorSource, T = unknown>(
   thrown: T & NotResult<T>,
   sources: S,
 ): InferErrors<S> | UnexpectedError {
-  const validTags = new Set<string>();
-  const sourceArray = Array.isArray(sources) ? sources : [sources];
+  return isOneOf(thrown, sources) ? thrown : wrapAsUnexpected(thrown);
+}
 
-  for (const source of sourceArray) {
-    for (const tag of getTagsForSource(source as object)) {
-      validTags.add(tag);
-    }
-  }
-
-  if (isAppError(thrown) && validTags.has(thrown._tag)) {
-    // Type narrowing: runtime _tag check against validTags confirms thrown matches InferErrors<S>
-    return thrown as InferErrors<S>;
-  }
-
-  return wrapAsUnexpected(thrown);
+/** @internal Whether a thrown value is one of these errors. */
+export function isOneOf<S extends ErrorSource>(
+  thrown: unknown,
+  sources: S,
+): thrown is Extract<InferErrors<S>, AppError> {
+  const list: readonly object[] = Array.isArray(sources) ? sources : [sources];
+  return isAppError(thrown) && list.some((source) => getTagsForSource(source).has(thrown._tag));
 }
 
 /**

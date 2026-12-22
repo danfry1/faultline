@@ -187,8 +187,7 @@ const result = sent && fromClientResult(sent, SignupErrors);
 If the function throws instead of returning a `Result`, name the errors to keep. Any other becomes `System.Unexpected`:
 
 ```ts
-const user = await attemptAsync(() => loadUser(id), { mapUnknown: (thrown) => narrowError(thrown, UserErrors) });
-return toClientResult(user);
+return toClientResult(await attemptAsync(() => loadUser(id), { errors: UserErrors }));
 ```
 
 In Next.js, call `redirect` and `notFound` outside of `attemptAsync`, because they work by throwing.

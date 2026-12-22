@@ -168,7 +168,15 @@ export const mapped = attemptAsync(async () => 1, { mapUnknown: Errors.A });
 export const declining = attempt(() => 1, { mapUnknown: (t) => (t === 1 ? Errors.A() : undefined) });
 export const abortable = attemptAsync((s) => fetch('/', { signal: s }), { signal, mapUnknown: Errors.A });
 export const maybeAbortable = attemptAsync(async () => 1, { signal: maybeSignal });
+export const keptOne = attemptAsync(async () => 1, { errors: Errors.A });
+export const keptGroups = attempt(() => 1, { errors: [Errors.A, defineErrors('U', { C: {}, D: {} })] });
+export const keptOrMapped = attemptAsync(async () => 1, { errors: [Errors.A], mapUnknown: Errors.HTTPError, signal });
+// @ts-expect-error an error is not a definition
+attempt(() => 1, { errors: Errors.A() });
 export type _attempts = [
+  Expect<Equal<Tags<typeof keptOne>, 'T.A' | 'System.Unexpected'>>,
+  Expect<Equal<Tags<typeof keptGroups>, 'T.A' | 'U.C' | 'U.D' | 'System.Unexpected'>>,
+  Expect<Equal<Tags<typeof keptOrMapped>, 'T.A' | 'T.HTTPError' | 'System.Cancelled' | 'System.Timeout'>>,
   Expect<Equal<typeof plain, Promise<Result<number, UnexpectedError>>>>,
   Expect<Equal<Tags<typeof mapped>, 'T.A'>>,
   Expect<Equal<Tags<typeof declining>, 'T.A' | 'System.Unexpected'>>,
