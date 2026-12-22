@@ -74,6 +74,14 @@
   - `attemptAsync` does not start work when its signal is already aborted.
   - Factories ignore extra arguments, so they can be passed as callbacks.
 
+## 0.2.0
+
+Released on 2026-03-20.
+
+### Features
+
+- `faultline/test` with `expectOk`, `expectErr` and `expectErrTag`, for checking a `Result` in any test runner
+
 ## 0.1.0
 
 Initial release.
@@ -95,5 +103,3 @@ Initial release.
 ### Ecosystem
 
 - `eslint-plugin-faultline` with rules: `no-raw-throw`, `uncovered-catch`, `throw-type-mismatch`
-- `faultline-cli` with commands: `catalog`, `graph`, `lint`, `doctor`
-- VS Code extension with diagnostics, hover info, and quick fixes

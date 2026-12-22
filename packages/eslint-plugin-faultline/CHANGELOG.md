@@ -29,3 +29,11 @@
   - `no-raw-throw` says so when a definition is thrown without calling it, as in `throw UserErrors.NotFound`.
   - `no-raw-throw` allows throwing a variable that holds a typed error, such as the result of `narrowError`, rethrowing the caught error, and helpers that take a `never`.
   - `import faultline from 'eslint-plugin-faultline'` works in ES modules, and the package includes its README.
+
+## 0.2.0
+
+Released on 2026-03-20.
+
+### Features
+
+- `throw-type-mismatch` also reports an awaited call that can throw errors missing from the function's own `TypedPromise`

@@ -4,6 +4,15 @@
 > Each published package keeps its own `CHANGELOG.md` (`packages/*/CHANGELOG.md`), generated at release time.
 > Unreleased changes live as files under [`.changeset/`](./.changeset). This file retains the pre-Changesets history.
 
+## 0.2.0
+
+Released on 2026-03-20.
+
+### Features
+
+- `faultline/test` with `expectOk`, `expectErr` and `expectErrTag`, for checking a `Result` in any test runner
+- `eslint-plugin-faultline`: `throw-type-mismatch` also reports an awaited call that can throw errors missing from the function's own `TypedPromise`
+
 ## 0.1.0
 
 Initial release.
@@ -25,5 +34,3 @@ Initial release.
 ### Ecosystem
 
 - `eslint-plugin-faultline` with rules: `no-raw-throw`, `uncovered-catch`, `throw-type-mismatch`
-- `faultline-cli` with commands: `catalog`, `graph`, `lint`, `doctor`
-- VS Code extension with diagnostics, hover info, and quick fixes
