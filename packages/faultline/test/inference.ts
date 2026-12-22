@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -486,10 +486,39 @@ const several = async () => {
   if (!cond) return err(Errors.B({ id: '1' }));
   return ok({ n: 1 });
 };
-declare function retry<R extends Result<unknown, AppError>>(times: number, run: () => Promise<R>): Promise<R>;
-const retried = retry(3, several);
+declare function logged<R extends Result<unknown, AppError>>(name: string, run: () => Promise<R>): Promise<R>;
+const passed = logged('several', several);
 const serialized = serializeResult(await several());
 export type _wholeResult = [
-  Expect<Equal<typeof retried, ReturnType<typeof several>>>,
+  Expect<Equal<typeof passed, ReturnType<typeof several>>>,
   Expect<Equal<Extract<typeof serialized, { _type: 'ok' }>['value'], { n: number }>>,
 ];
+
+// === retry ===
+const retried = retry(several, { on: Errors.A });
+const retriedWithSignal = retry(async (signal) => {
+  const _signal: AbortSignal = signal;
+  return cond ? err(Errors.B({ id: '1' })) : ok(1);
+}, {
+  on: (error) => error.data.id === '1',
+  delay: (error, attempt) => error.data.id.length * attempt,
+  signal: AbortSignal.timeout(1),
+});
+export type _retry = [
+  Expect<Equal<Tags<typeof retried>, 'T.A' | 'T.B'>>,
+  Expect<Equal<ResultValueOf<Awaited<typeof retried>>, { n: number }>>,
+  Expect<Equal<Tags<typeof retriedWithSignal>, 'T.B' | 'System.Cancelled' | 'System.Timeout'>>,
+];
+// Part of a group, several errors, a function that is not async, and errors that are not known
+retry(several, { on: Errors });
+retry(several, { on: [Errors.A, Errors.B] });
+retry(() => (cond ? err(Errors.A()) : ok(1)), { on: Errors.A, attempts: 5, delay: 0 });
+retry((): Promise<Result<number, AppError>> => Promise.reject(), { on: Errors.A });
+// @ts-expect-error it never fails with this error
+retry(several, { on: Errors.HTTPError });
+// @ts-expect-error neither does it with the second one
+retry(several, { on: [Errors.A, Errors.HTTPError] });
+// @ts-expect-error which errors are worth another attempt has to be said
+retry(several, {});
+// @ts-expect-error a function that throws does not return a Result
+retry(async () => 1, { on: Errors.A });

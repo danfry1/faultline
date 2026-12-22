@@ -42,6 +42,7 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 |---|---|
 | `gen(function* () { … })` | Run fallible steps in sequence; `yield*` unwraps or stops |
 | `flattenErrors(error)` | List the members of a combined error, or the error itself |
+| `retry(fn, { on, … })` | Run a function again when it fails with one of these errors |
 | `transaction(run)` | Run a database transaction that rolls back on an err |
 | `all(results)` | Collect every value, or every error as `System.Combined` |
 

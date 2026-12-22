@@ -65,7 +65,7 @@ const checkout = (userId: string, cartId: string) =>
     const charge = yield* await chargeCard(user, cart.total);
     return { user, charge };
   });
-// Promise<Result<{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined>>
+// Promise<Result<{ user: User; charge: Charge }, User.NotFound | Cart.NotFound | Cart.Empty | Payment.Declined | Payment.Unavailable>>
 ```
 
 `yield*` unwraps a success and stops at the first error, which `gen` returns. The error types of every step are collected for you. Steps without I/O work the same way with `function*` and no `await`. `finally` blocks run when a step fails.
@@ -159,6 +159,32 @@ Read the body inside the same call, as above. `fetch` resolves as soon as the he
 
 Aborting stops the wait, not the work. Hand the signal to whatever does the work, or a cancelled call can still commit its write.
 
+## Try again
+
+Some failures go away by themselves. `retry` runs the function again, but only for the errors you name:
+
+```ts
+import { retry } from 'faultline';
+
+const charge = await retry(() => chargeCard(user, cart.total), { on: PaymentErrors.Unavailable });
+// the type that chargeCard returns
+```
+
+A declined card comes back at once. Naming an error that `chargeCard` never returns does not compile.
+
+`on` takes a definition, a group, a list, or a function. The function runs three times at most, with a wait of about 200 ms that doubles each time. Change that with `attempts` and `delay`, which can read the error:
+
+```ts
+const charge = await retry(() => chargeCard(user, cart.total), {
+  on: (error) => error._tag === 'Payment.Unavailable',
+  attempts: 5,
+  delay: (error, attempt) => attempt * 1_000,
+  signal: AbortSignal.timeout(30_000), // for all attempts together
+});
+```
+
+Only retry what is safe to run twice. A request that timed out may still have done its work, so send an idempotency key with a payment. An exception is not retried.
+
 ## Write a helper for any Result
 
 Give the whole result one type parameter. `<T, E>` does not match a function that returns several errors without an annotation, as TypeScript then settles on one of them:
@@ -167,12 +193,12 @@ Give the whole result one type parameter. `<T, E>` does not match a function tha
 import { isErr } from 'faultline';
 import type { AppError, Result } from 'faultline';
 
-async function retry<R extends Result<unknown, AppError>>(times: number, run: () => Promise<R>): Promise<R> {
-  const result = await run();
-  return isErr(result) && times > 1 ? retry(times - 1, run) : result;
+function logFailure<R extends Result<unknown, AppError>>(result: R): R {
+  if (isErr(result)) logger.error(result.error);
+  return result;
 }
 
-const user = await retry(3, () => findUser(userId)); // the type that findUser returns
+const user = logFailure(await findUser(userId)); // the type that findUser returns
 ```
 
 `ResultValue<R>` and `ResultError<R>` are its value and error types.
