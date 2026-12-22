@@ -27,6 +27,7 @@ In `.oxlintrc.json`, list the rules instead:
 {
   "jsPlugins": ["eslint-plugin-faultline"],
   "rules": {
+    "faultline/no-leaked-error": "error",
     "faultline/no-unused-result": "error",
     "faultline/no-raw-throw": ["warn", { "allowAppErrors": true }]
   }
@@ -39,15 +40,19 @@ The rules read types with TypeScript 7.1 or later, which the plugin runs itself,
 
 Faultline is adopted in stages — the presets mirror that path. Start with `recommended` and tighten as you go.
 
-| Preset | Stage | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
-|---|---|---|---|---|---|
-| `recommended` | 1 — typed factories | `error` | `warn` (allows `throw AppError`) | off | off |
-| `strict` | 2 — handle errors in catches | `error` | `warn` | `warn` | `error` |
-| `all` | 3 — Result types everywhere | `error` | `error` (no throws) | `error` | `error` |
+| Preset | Stage | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
+|---|---|---|---|---|---|---|
+| `recommended` | 1 — typed factories | `error` | `error` | `warn` (allows `throw AppError`) | off | off |
+| `strict` | 2 — handle errors in catches | `error` | `error` | `warn` | `warn` | `error` |
+| `all` | 3 — Result types everywhere | `error` | `error` | `error` (no throws) | `error` | `error` |
 
 In ESLint, spread the whole preset (`...faultline.configs.strict`). In Oxlint, spread its `rules`.
 
 ## Rules
+
+### `no-leaked-error`
+
+Reports an error or a `Result` that is sent to a client as it is, such as `Response.json(result)` or `res.json(error)`. Its JSON includes `data`, `context` and causes. Use `toErrorResponse`, `toProblemDetails` or `toClientResult`.
 
 ### `no-unused-result`
 

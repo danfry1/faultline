@@ -6,6 +6,7 @@
     "correctness": "off"
   },
   "rules": {
+    "faultline/no-leaked-error": "error",
     "faultline/no-unused-result": "error",
     "faultline/no-raw-throw": [
       "warn",

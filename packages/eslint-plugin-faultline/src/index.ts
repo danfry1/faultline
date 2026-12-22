@@ -1,10 +1,11 @@
 import { uncoveredCatch } from './rules/uncovered-catch';
 import { noRawThrow } from './rules/no-raw-throw';
+import { noLeakedError } from './rules/no-leaked-error';
 import { noUnusedResult } from './rules/no-unused-result';
 import { throwTypeMismatch } from './rules/throw-type-mismatch';
 import { version } from '../package.json';
 
-type RuleName = 'uncovered-catch' | 'no-raw-throw' | 'no-unused-result' | 'throw-type-mismatch';
+type RuleName = 'uncovered-catch' | 'no-leaked-error' | 'no-raw-throw' | 'no-unused-result' | 'throw-type-mismatch';
 type Severity = 'off' | 'warn' | 'error';
 
 /** The parts of a rule that ESLint and Oxlint agree on, so that the types of neither are needed. */
@@ -33,6 +34,7 @@ interface Plugin {
 const rules = {
   'uncovered-catch': uncoveredCatch,
   'no-raw-throw': noRawThrow,
+  'no-leaked-error': noLeakedError,
   'no-unused-result': noUnusedResult,
   'throw-type-mismatch': throwTypeMismatch,
 } as unknown as Record<RuleName, Rule>;
@@ -40,7 +42,7 @@ const rules = {
 /**
  * Lint rules for faultline, for Oxlint and ESLint.
  *
- * Three presets for incremental adoption, which all report ignored Results:
+ * Three presets for incremental adoption, which all report ignored Results and errors sent as they are:
  *
  * - **recommended**: use typed error factories instead of `new Error()`.
  * - **strict**: also handle the errors in catch blocks, and declare the ones thrown.
@@ -60,6 +62,7 @@ const plugin: Plugin = {
       plugins: { faultline: { rules } },
       rules: {
         'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
+        'faultline/no-leaked-error': 'error',
         'faultline/no-unused-result': 'error',
         'faultline/uncovered-catch': 'off',
         'faultline/throw-type-mismatch': 'off',
@@ -70,6 +73,7 @@ const plugin: Plugin = {
       plugins: { faultline: { rules } },
       rules: {
         'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
+        'faultline/no-leaked-error': 'error',
         'faultline/no-unused-result': 'error',
         'faultline/uncovered-catch': 'warn',
         'faultline/throw-type-mismatch': 'error',
@@ -80,6 +84,7 @@ const plugin: Plugin = {
       plugins: { faultline: { rules } },
       rules: {
         'faultline/no-raw-throw': 'error',
+        'faultline/no-leaked-error': 'error',
         'faultline/no-unused-result': 'error',
         'faultline/uncovered-catch': 'error',
         'faultline/throw-type-mismatch': 'error',

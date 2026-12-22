@@ -29,6 +29,7 @@ interface Report {
 
 const RULES = {
   'faultline/no-raw-throw': ['warn', { allowAppErrors: true }],
+  'faultline/no-leaked-error': 'error',
   'faultline/no-unused-result': 'error',
   'faultline/throw-type-mismatch': 'error',
   'faultline/uncovered-catch': 'error',
