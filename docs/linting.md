@@ -24,7 +24,7 @@ Handle the result, return it, or write `void chargeCard(…)` to discard it on p
 
 ### no-raw-throw
 
-Reports `throw new Error(…)`. A failure that a caller might handle deserves a definition.
+Reports `throw new Error(…)`. A failure that a caller might handle deserves a definition. Helpers that take a `never`, such as `assertNever`, are left alone.
 
 ### uncovered-catch
 
@@ -46,7 +46,7 @@ try {
 
 The same goes for `loadAccount(id).catch(() => null)`.
 
-End the block with `throw e` to pass on what you do not handle, or keep the error as the cause of another one. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
+End the block with `throw e` to pass on what you do not handle, keep the error as the cause of another one, or give it to a function that handles it, such as `return errorResponse(e)`. Logging it does not count. When someone adds an error to `loadAccount`, every catch block that drops it is reported.
 
 ### throw-type-mismatch
 
@@ -89,12 +89,14 @@ npx faultline check                 # problems only; fails CI if there are error
 ```
 Booking errors.ts
   SoldOut  409  clients see seatsLeft
-    created  openStore.hold (store.ts:29)
-    reaches  openStore.reserve, book, createBooking
-    handled  submit (client.ts:22)
-    ends in  serve
+    created     openStore.hold (store.ts:29)
+    reaches     openStore.reserve, book, createBooking
+    handled     submit (client.ts:22)
+    ends in     serve
 ```
 
-It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
+It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that let a thrown error through without saying so: wrap them in `throws`. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+In a project that does not use faultline yet, it lists every `throw new …` by class and file, as a place to start.
 
 The command comes with the `faultline` package and needs TypeScript 7.1 or later, like the lint rules.

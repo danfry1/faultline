@@ -64,6 +64,8 @@ export interface CatchUsage {
   readonly wraps: boolean;
   /** Whether the error is rethrown or given to something other than `isErrorTag`. */
   readonly passedOn: boolean;
+  /** Whether it is given to a function that can handle it, so not one that only logs or prints it. */
+  readonly delegated: boolean;
 }
 
 /** The code that receives a caught error: a catch clause, or a function given to `.catch()`. */
@@ -89,6 +91,19 @@ export function rejectionHandlerOf(promise: TSESTree.Node): TSESTree.Node | unde
   }
 }
 
+const LOG_METHODS = new Set(['debug', 'error', 'info', 'log', 'trace', 'warn']);
+
+/** `console.error(e)`, `logger.warn(e)`, `log(e)`, `String(e)` and `JSON.stringify(e)`: the error is lost after these. */
+function onlyPrints({ callee }: TSESTree.CallExpression | TSESTree.NewExpression): boolean {
+  if (callee.type === 'Identifier') return callee.name === 'String' || LOG_METHODS.has(callee.name);
+  if (callee.type !== 'MemberExpression' || callee.property.type !== 'Identifier') return false;
+  const { object, property } = callee;
+  return (
+    LOG_METHODS.has(property.name) ||
+    (object.type === 'Identifier' && (object.name === 'console' || (object.name === 'JSON' && property.name === 'stringify')))
+  );
+}
+
 /** What a handler does with the error it caught. */
 export function analyzeCatch(
   handler: Handler,
@@ -99,10 +114,10 @@ export function analyzeCatch(
   const isCaughtError = (n: TSESTree.Node | null | undefined): boolean =>
     n?.type === 'Identifier' && n.name === name;
 
-  /** Whether a thrown `new AppFailure(e)`, `new Error('…', { cause: e })` or `X.Failed().withCause(e)` keeps the error. */
-  const keepsError = (thrown: TSESTree.Node | null | undefined): boolean =>
-    (thrown?.type === 'NewExpression' || thrown?.type === 'CallExpression') &&
-    thrown.arguments.some((arg) =>
+  /** Whether `new AppFailure(e)`, `new Error('…', { cause: e })` or `X.Failed().withCause(e)` is given the error. */
+  const isGivenError = (call: TSESTree.Node | null | undefined): boolean =>
+    (call?.type === 'NewExpression' || call?.type === 'CallExpression') &&
+    call.arguments.some((arg) =>
       isCaughtError(arg) ||
       (arg.type === 'ObjectExpression' &&
         arg.properties.some((p) => p.type === 'Property' && isCaughtError(p.value))),
@@ -112,11 +127,12 @@ export function analyzeCatch(
   let rethrows = false;
   let wraps = false;
   let given = false;
+  let delegated = false;
 
   walkNode(visitorKeys, handler.body, (node) => {
     if (node.type === 'ThrowStatement') {
       if (isCaughtError(node.argument)) rethrows = true;
-      else if (keepsError(node.argument)) wraps = true;
+      else if (isGivenError(node.argument)) wraps = true;
     }
     if (node.type !== 'CallExpression' && node.type !== 'NewExpression') return;
 
@@ -128,10 +144,11 @@ export function analyzeCatch(
         ? [type.value]
         : ask([factoryTags(checker, type)]).flat();
       for (const tag of tags) testedTags.add(tag);
-    } else if (node.arguments.some((arg) => isCaughtError(arg))) {
+    } else if (isGivenError(node)) {
       given = true;
+      if (!onlyPrints(node)) delegated = true;
     }
   });
 
-  return { testedTags, rethrows, wraps, passedOn: rethrows || wraps || given };
+  return { testedTags, rethrows, wraps, passedOn: rethrows || wraps || given, delegated };
 }

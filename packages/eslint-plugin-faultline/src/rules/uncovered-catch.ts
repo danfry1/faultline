@@ -134,7 +134,7 @@ export const uncoveredCatch = createRule({
       ]);
       const narrowErrorCalls: TSESTree.CallExpression[] = [];
       let hasTypedHandling = false;
-      const { testedTags, passedOn, rethrows, wraps } = analyzeCatch(
+      const { testedTags, passedOn, rethrows, wraps, delegated } = analyzeCatch(
         handler,
         context.sourceCode.visitorKeys,
         { checker, toTs, ask },
@@ -211,7 +211,7 @@ export const uncoveredCatch = createRule({
             },
           });
         }
-      } else if (!hasTypedHandling && !rethrows && !wraps) {
+      } else if (!hasTypedHandling && !rethrows && !wraps && !delegated) {
         const uniqueTags = [...new Set(tryErrorTags.map((t) => t.tag))];
         const functionNames = [...new Set(tryErrorTags.map((t) => t.functionName))];
 

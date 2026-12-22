@@ -33,7 +33,7 @@ main { overflow: auto; padding: 24px 28px 60px; }
   border: 1px solid var(--line); border-radius: 8px; font: 13px/1.5 ui-monospace, monospace; overflow-wrap: anywhere; }
 .box small { display: block; color: var(--muted); font: 12px/1.5 system-ui, sans-serif; }
 .box.creates { border-color: var(--red); } .box.handles { border-color: var(--accent); }
-.box.ends { border: 1px dashed var(--amber); }
+.box.ends, .box.undeclared { border: 1px dashed var(--amber); }
 ul { list-style: none; padding: 0; } li { padding: 3px 0; overflow-wrap: anywhere; } li > a, code { font: 13px ui-monospace, monospace; }
 table { border-collapse: collapse; } td { padding: 4px 24px 4px 0; font: 13px ui-monospace, monospace; }
 @media (max-width: 760px) { body { grid-template: auto auto 1fr / 1fr; height: auto; }
@@ -41,7 +41,7 @@ table { border-collapse: collapse; } td { padding: 4px 24px 4px 0; font: 13px ui
 `;
 
 /** Runs in the page, so it can use nothing from this module. */
-function page({ errors, functions, boundaries, problems }: Overview): void {
+function page({ errors, functions, boundaries, rawThrows, problems }: Overview): void {
   type Child = Node | string | false | undefined;
   const h = (tag: string, attributes: Record<string, string> = {}, ...children: Child[]): HTMLElement => {
     const element = document.createElement(tag);
@@ -74,9 +74,11 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
     for (const place of error.createdAt) add(place.in ?? place.file, 'creates', at(place));
     for (const fn of functions) if (fn.errors.includes(error.tag)) add(fn.name, '', at(fn));
     for (const place of error.handledAt) add(place.in ?? place.file, 'handles', at(place));
-    for (const name of error.endsIn) {
-      const fn = functionNamed.get(name);
-      if (fn) add(name, 'ends', at(fn));
+    for (const [role, names] of [['undeclared', error.undeclaredBy], ['ends', error.endsIn]] as const) {
+      for (const name of names) {
+        const fn = functionNamed.get(name);
+        if (fn) add(name, role, at(fn));
+      }
     }
     if (steps.size === 0) return undefined;
 
@@ -101,7 +103,7 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
     const boxes = new Map<string, HTMLElement>();
     const svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
     svg.setAttribute('aria-hidden', 'true');
-    const label: Record<string, string> = { creates: 'creates it', handles: 'handles it', ends: 'does not pass it on', '': 'passes it on' };
+    const label: Record<string, string> = { creates: 'creates it', handles: 'handles it', ends: 'does not pass it on', undeclared: 'lets it through undeclared', '': 'passes it on' };
     const element = h('div', { class: 'flow' }, svg, ...columns.map((column) =>
       h('div', { class: 'column' }, ...column.map((step) => {
         const attributes = { class: `box ${step.role}`, ...(step.target ? { href: `#functions/${encodeURIComponent(step.target)}` } : {}) };
@@ -135,7 +137,7 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
         error.status !== undefined && h('span', {}, `HTTP ${error.status}`),
         error.code !== undefined && h('code', {}, error.code),
         h('span', {}, error.definedAt ? at(error.definedAt) : 'defined by faultline or a library'),
-        error.definedAt && h('span', {}, error.exposed.length > 0 ? `Clients see ${error.exposed.join(', ')}` : 'Clients see no data'),
+        error.definedAt && h('span', {}, !error.visible ? 'Clients see only a 5xx status' : `Clients see ${['the message', ...error.exposed].join(', ')}`),
       ),
       ...problems.filter((p) => p.message.startsWith(`${error.tag} `)).map((p) => h('p', { class: p.severity }, p.message)),
       h('h3', {}, 'Path through the code'),
@@ -155,7 +157,9 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
       h('div', { class: 'facts muted' }, h('code', {}, at(fn)), h('span', {}, fn.exported ? 'Exported' : 'Not exported')),
       ...(fn.errors.length > 0
         ? list('Can fail with', fn.errors.map((tag) => h('li', {}, errors.some((e) => e.tag === tag) ? link('errors', tag) : 'any error')))
-        : [h('p', { class: 'muted' }, 'Handles the errors of what it calls.')]),
+        : [h('p', { class: 'muted' }, errors.some((e) => e.undeclaredBy.includes(fn.name))
+          ? 'Lets errors of what it calls through without declaring them.'
+          : 'Handles the errors of what it calls.')]),
       ...list('Calls', names(fn.calls)),
       ...list('Called by', names(functions.filter((other) => other.calls.includes(fn.name)).map((other) => other.name))),
     ];
@@ -180,6 +184,12 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
         ];
       },
     },
+    untyped: {
+      ids: [],
+      show: () => [h('h2', {}, 'Thrown without a type'), rawThrows.length === 0
+        ? h('p', { class: 'muted' }, 'None found.')
+        : h('ul', {}, ...rawThrows.map((raw) => h('li', {}, h('code', {}, at(raw)), ` ${raw.type}${raw.in ? ` in ${raw.in}` : ''}`)))],
+    },
     problems: {
       ids: [],
       show: () => [h('h2', {}, 'Problems'), problems.length === 0
@@ -192,11 +202,11 @@ function page({ errors, functions, boundaries, problems }: Overview): void {
   const search = h('input', { type: 'search', placeholder: 'Search', 'aria-label': 'Search' }) as HTMLInputElement;
   const entries = h('div');
   nav.append(search, entries);
-  const count: Record<string, number> = { errors: errors.length, functions: failing.length, boundaries: boundaries.length, problems: problems.length };
+  const count: Record<string, number> = { errors: errors.length, functions: failing.length, boundaries: boundaries.length, untyped: rawThrows.length, problems: problems.length };
 
   function show(): void {
     const [name = '', encoded = ''] = location.hash.slice(1).split('/');
-    const key = name in views ? name : 'errors';
+    const key = name in views ? name : errors.length > 0 ? 'errors' : 'untyped';
     const view = views[key];
     if (!view) return;
     const id = decodeURIComponent(encoded) || (view.ids[0] ?? '');

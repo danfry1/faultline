@@ -36,3 +36,21 @@ export async function handledInside() {
 export const replaced = throws([E.B], async () => {
   try { return await repo.find('1'); } catch (e) { throw E.B().withCause(e); } // line 37
 });
+
+declare const respond: (error: unknown, status: number) => Response;
+declare const logger: { error(entry: unknown): void };
+export async function delegates() {
+  try { return await repo.find('1'); } catch (e) { return respond(e, 500); } // line 43
+}
+export async function delegatesInObject() {
+  try { return await repo.find('1'); } catch (e) { return Response.json({ error: e }); } // line 46
+}
+export async function onlyLogs() {
+  try { return await repo.find('1'); } catch (e) { logger.error({ err: e }); return null; } // line 49
+}
+export async function onlyPrints() {
+  try { return await repo.find('1'); } catch (e) { return respond(String(e), 500); } // line 52
+}
+export function assertNever(value: never): never {
+  throw new Error(`Unexpected ${String(value)}`); // line 55
+}
