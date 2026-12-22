@@ -45,6 +45,11 @@ const modifiedTime = (fileName: string): number => statSync(fileName, { throwIfN
 /** Starts the compiler, which is a process of its own that ends with this one. */
 const compiler = (): API => (api ??= new ts.API());
 
+// Oxlint reserves gigabytes of address space per core before it runs a rule, and Linux then
+// refuses to start another process (ENOMEM). When the plugin loads, there is still room.
+// Not in Bun, which cannot run the compiler.
+if (process.platform === 'linux' && !process.versions.bun) compiler();
+
 /** Replaces the snapshot. Projects that did not change are carried over to the new one. */
 function update(change: CreateSnapshotParams): Snapshot {
   const previous = snapshot;
