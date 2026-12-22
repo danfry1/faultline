@@ -4,7 +4,7 @@ import { errorTags, factoryTags, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
 import { analyzeCatch, rejectionHandlerOf, walkNode } from '../utils/catch-clause';
 import type { Handler } from '../utils/catch-clause';
-import { declaredRejections, promiseList, rejectingParts } from '../utils/rejections';
+import { callbackExit, declaredRejections, promiseList, rejectingParts } from '../utils/rejections';
 import { createRule } from '../utils/create-rule';
 import { getTypeServices } from '../utils/type-services';
 
@@ -98,7 +98,9 @@ export const uncoveredCatch = createRule({
           // intentionally NOT skipped because their throws can propagate synchronously.
           if (
             (astNode.type === 'FunctionExpression' || astNode.type === 'ArrowFunctionExpression') &&
-            (astNode as TSESTree.FunctionExpression | TSESTree.ArrowFunctionExpression).async
+            astNode.async &&
+            // `await Promise.all(ids.map(async (id) => …))` brings them back
+            !callbackExit(astNode)?.awaited
           ) {
             return false;
           }

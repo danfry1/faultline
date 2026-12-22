@@ -52,13 +52,15 @@ Throws inside `setTimeout(async () => ...)` or similar deferred async callbacks 
 
 Synchronous inline lambdas (e.g., `runWith(() => ...)`) ARE descended into because their throws DO propagate synchronously to the enclosing try block.
 
+The callback in `await Promise.all(ids.map(async (id) => …))` is descended into as well, because the `await` brings its errors back.
+
 This is intentional design, not a bug — listed here so the asymmetry is clear.
 
 ## `throw-type-mismatch`
 
 ### Calls it cannot see through
 
-The errors of awaited and returned promises are checked, including in ternaries, `a ?? b`, `Promise.all` and `Promise.race`, and when the promise was stored in a variable first. The type has to say `TypedPromise`: `Promise.all(ids.map(load))` is checked, but `Promise.all(ids.map(async (id) => load(id)))` is not, because an `async` function without `throws` returns a plain `Promise`.
+The errors of awaited and returned promises are checked, including in ternaries, `a ?? b`, `Promise.all` and `Promise.race`, and when the promise was stored in a variable first. The type has to say `TypedPromise`: an `async` function without `throws` returns a plain `Promise`, so its errors are only followed when it is written inline in `Promise.all(ids.map(async (id) => …))`.
 
 ### Dynamic throws of unknown-type values
 
