@@ -14,7 +14,7 @@ import type {
 } from './error';
 import { SERIALIZED_ERROR_FORMAT_VERSION } from './error';
 import { isErr } from './result';
-import type { Result } from './result';
+import type { AnyResult, Result, ResultValue } from './result';
 import { ok, err } from './result';
 import { SystemErrors } from './system-errors';
 
@@ -54,11 +54,9 @@ export function serializeError(
  * Serializes a Result into a stable format. Errors are made JSON-safe; an ok
  * value is passed through unchanged and must itself be JSON-serializable.
  */
-export function serializeResult<T, E extends AppError>(
-  result: Result<T, E>,
-): SerializedResult<T> {
-  // Return type narrowing: toJSON returns specific ok/err shapes, cast to SerializedResult<T> union
-  return result.toJSON() as SerializedResult<T>;
+export function serializeResult<R extends AnyResult>(result: R): SerializedResult<ResultValue<R>> {
+  // Return type narrowing: toJSON returns specific ok/err shapes
+  return result.toJSON() as SerializedResult<ResultValue<R>>;
 }
 
 function reviveContext(context: unknown): readonly ContextFrame[] {
