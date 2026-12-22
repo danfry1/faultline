@@ -5,7 +5,7 @@
  */
 import {
   all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
-  attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, serializeResult,
+  attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, narrowError, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
 
@@ -536,3 +536,20 @@ retry(several, { on: [Errors.A, Errors.HTTPError] });
 retry(several, {});
 // @ts-expect-error a function that throws does not return a Result
 retry(async () => 1, { on: Errors.A });
+
+// --- Generic functions can pass their own type parameters on ---
+
+export const genericSend = <T, E extends AppError>(result: Result<T, E>) =>
+  isErr(result) ? toErrorResponse(result.error) : result.value;
+export const genericUnknown = <E extends AppError>(error: E) => fromUnknown(error);
+export const genericNarrow = <T>(thrown: T) => narrowError(thrown, Errors);
+export const genericAttempt = <T>(fn: () => T) => attempt(fn);
+export const genericResult = <T, E extends AppError>(result: Result<T, E>) =>
+  // @ts-expect-error a Result is still not an error
+  toErrorResponse(result);
+export const genericAsync = <T>(fn: () => Promise<T>) =>
+  // @ts-expect-error a promise is still not caught
+  attempt(fn);
+declare const maybeAsync: () => number | Promise<number>;
+// @ts-expect-error one of the two could reject
+attempt(maybeAsync);

@@ -105,7 +105,7 @@ Most messages say what to do, in the last line: `Property ''add a handler for'' 
 | `Argument of type 'string' is not assignable to parameter of type 'AppError<…>'`, for `err('…')` | Create the error with a definition: `err(UserErrors.NotFound({ userId }))` |
 | `Property 'value' does not exist on type 'ResultErr<…>'` | Check for a failure first: `if (isErr(result)) return result;` |
 | `Argument of type 'AppError<…>' is not assignable to parameter of type 'ErrorSource'` | Pass the definition without calling it: `UserErrors.NotFound`, not `UserErrors.NotFound({ … })` |
-| `Argument of type 'E' is not assignable to parameter of type 'NotResult<…>'`, in a function of your own | Take `AppError` instead of a type parameter: `function send<T>(result: Result<T, AppError>)` |
+| `Argument of type 'ResultErr<…>' is not assignable to parameter of type 'Result<…>'`, when calling your own `<T, E>(result: Result<T, E>)` | TypeScript infers only the first of several errors. Take `Result<unknown, AppError>`, or `<R extends Result<unknown, AppError>>(result: R)` to keep the type |
 
 ## Where to go next
 

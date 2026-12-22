@@ -49,6 +49,7 @@ Errors keep their type from the code that creates them to the browser that shows
 - `boundary.try(error)` returns a `Result` where the boundary would throw.
 - `flattenErrors` lists the members of a combined error, so that one handler per tag covers both.
 - `Result` methods infer every error of a function that returns several, without an annotation.
+- Functions with a type parameter can pass their error on to `toErrorResponse`, `narrowError` and the like.
 - The compiler says what to do about common mistakes, such as `'add a handler for': "User.Banned"` or `'write yield* instead of yield'`.
 - `expectThrown` from `faultline/test` checks code that throws. The other helpers show the error's data when they fail.
 
@@ -57,6 +58,7 @@ Errors keep their type from the code that creates them to the browser that shows
 - `npx faultline` follows each error from where it is created to where it is handled or sent, including in Express, Hono, Fastify and Next.js. `--html` writes it as a page.
 - `npx faultline check` reports mistakes in CI, such as duplicate codes, incomplete boundaries, and errors that are missing from the API docs.
 - It shows errors that end in code outside of any function, such as the last lines of a tool or the callback of a queue.
+- It follows errors through your own helpers, such as a `send(result)` that calls `toErrorResponse`.
 - `npx faultline explain User.NotFound` shows all about one error.
 - `npx faultline diff main` shows how a branch changes the errors.
 

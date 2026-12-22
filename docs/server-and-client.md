@@ -32,6 +32,20 @@ async function handler(request: Request): Promise<Response> {
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
 - A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
 
+If your functions return Results, one helper can send them all:
+
+```ts
+import { toErrorResponse, type AppError, type Result } from 'faultline';
+
+const send = (result: Result<unknown, AppError>): Response =>
+  result.match({
+    ok: (value) => Response.json(value),
+    _: (error) => toErrorResponse(error),
+  });
+```
+
+The compiler does not see which errors arrive in such a function, so it cannot report a forgotten status there. [`npx faultline check`](./command-line.md) does.
+
 > **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes. `Response.json(error)` and `Response.json(result)` send the same. The [`no-leaked-error`](./linting.md#no-leaked-error) lint rule reports them.
 
 ## In your framework

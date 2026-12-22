@@ -1,12 +1,10 @@
 import type { AppError } from './error';
 import { ok } from './result';
-import type { AnyResult, Result, ResultErr, ResultError, ResultValue } from './result';
+import type { AnyResult, IsAny, Result, ResultErr, ResultError, ResultValue } from './result';
 
 /** What `yield*` passes to `gen`: the err that stops it. */
 // oxlint-ignore-next-line typescript/no-explicit-any -- `any` required in constraint for inference
 type Yielded = ResultErr<never, any>;
-
-type IsAny<T> = 0 extends 1 & T ? true : false;
 
 /** A generator may return a plain value or a Result; a Result is not nested. */
 type GenValue<R> = IsAny<R> extends true ? R : Exclude<R, AnyResult> | ResultValue<Extract<R, AnyResult>>;
