@@ -4,15 +4,25 @@ The lint rules report what TypeScript cannot: errors that are thrown and never h
 
 ## Presets
 
-| Preset | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
-|---|---|---|---|---|
-| `recommended` | error | warn | off | off |
-| `strict` | error | warn | warn | error |
-| `all` | error | error, for every `throw` | error | error |
+| Preset | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
+|---|---|---|---|---|---|
+| `recommended` | error | error | warn | off | off |
+| `strict` | error | error | warn | warn | error |
+| `all` | error | error | error, for every `throw` | error | error |
 
 Start with `recommended`. Move to `strict` once your most-used functions are declared with [`throws`](./throw-and-catch.md#declare-what-a-function-throws). Choose `all` only if the codebase returns [Results](./results.md) everywhere.
 
 ## Rules
+
+### no-leaked-error
+
+```ts
+Response.json(getUser(id)); // reported: a failure sends its data, context and causes
+```
+
+An error or a `Result` that is turned into JSON has everything in it, as it does for logs. Send `toErrorResponse(error)`, `toProblemDetails(error)` or the value instead. The rule knows `Response.json`, `new Response(JSON.stringify(…))`, and `json`, `send` and `end` of a response in Express, Fastify, Hono and Node.
+
+To send everything to a service that you trust, say so with `serializeError(error)` or `serializeResult(result)`, which are not reported.
 
 ### no-unused-result
 

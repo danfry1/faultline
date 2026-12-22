@@ -1,0 +1,45 @@
+import { all, defineErrors, err, isErr, ok, serializeError, throws, toErrorResponse, toProblemDetails, type AppError, type Result } from 'faultline';
+
+const E = defineErrors('E', { A: { status: 400 }, B: { status: 500, message: (data: { host: string }) => data.host } });
+declare const find: (id: string) => Result<{ id: string }, ReturnType<typeof E.B>>;
+declare const wide: AppError;
+declare const unknown: unknown;
+const load = throws(E, async (id: string) => { if (id) throw E.A(); return id; });
+
+interface Express { status(code: number): Express; setHeader(name: string, value: string): void; json(body: unknown): void; send(body: unknown): void; end(body: string): void }
+interface Fastify { code(code: number): Fastify; header(name: string, value: string): Fastify; send(body: unknown): void }
+interface Hono { json(body: unknown, status?: number): Response }
+interface Queue { send(message: unknown): void }
+declare const res: Express;
+declare const reply: Fastify;
+declare const c: Hono;
+declare const queue: Queue;
+
+export const web = () => Response.json(find('1')); // line 18
+export const webError = () => Response.json(E.A(), { status: 400 }); // line 19
+export const text = () => new Response(JSON.stringify(find('1'))); // line 20
+export const hono = () => c.json({ error: wide }, 500); // line 21
+export const express = () => res.status(400).json(E.A()); // line 22
+export const expressSend = () => res.send({ ok: false, ...wide }); // line 23
+export const node = () => res.end(JSON.stringify({ errors: [wide] })); // line 24
+export const fastify = () => reply.code(400).send(E.A()); // line 25
+export const json = () => Response.json(wide.toJSON()); // line 26
+export const combined = () => Response.json(all([find('1'), find('2')])); // line 27
+export const list = (results: Result<number, AppError>[]) => Response.json({ results }); // line 28
+export const either = (failed: boolean) => c.json(failed ? E.A() : { id: 1 }); // line 29
+export const caught = () => load('1').catch((e) => { res.json(e); }); // line 30
+export function afterCheck() {
+  const result = find('1');
+  if (isErr(result)) return Response.json(result.error, { status: 500 }); // line 33
+  return Response.json(result.value); // line 34
+}
+
+export const value = () => Response.json(ok(1).value); // line 37
+export const safe = () => toErrorResponse(E.A()); // line 38
+export const problem = () => res.status(400).json(toProblemDetails(E.A())); // line 39
+export const parts = () => c.json({ code: wide.code, message: wide.message }); // line 40
+export const trusted = () => Response.json(serializeError(wide)); // line 41
+export const queued = () => queue.send(wide); // line 42
+export const untyped = () => res.json(unknown); // line 43
+export const read = (response: Response) => response.json(); // line 44
+export const stored = () => JSON.stringify(err(E.A())); // line 45

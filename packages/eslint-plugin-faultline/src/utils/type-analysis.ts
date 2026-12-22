@@ -143,6 +143,24 @@ export const containsResult: Ask<boolean> = remembered<boolean>(function* (check
   return value.isStringLiteralType() && (value.value === 'ok' || value.value === 'err');
 });
 
+/** Whether a value of this type is an error, a Result that may have one, or a list of either. */
+export const errorCarrier: Ask<'error' | 'result' | undefined> = remembered(function* (checker, type): Question<'error' | 'result' | undefined> {
+  for (const member of yield* membersOf(type)) {
+    if (member.isTypeReference() && (yield* isList(checker, member))) {
+      for (const element of yield* checker.getTypeArguments.gen(member)) {
+        const carrier = yield* errorCarrier(checker, element);
+        if (carrier) return carrier;
+      }
+      continue;
+    }
+    if ((yield* member.getProperty.gen('withContext')) === undefined) continue;
+    if (yield* member.getProperty.gen('_tag')) return 'error';
+    const discriminant = yield* member.getProperty.gen('_type');
+    if (discriminant && (yield* literalValues(checker, yield* checker.getTypeOfSymbol.gen(discriminant))).includes('err')) return 'result';
+  }
+  return undefined;
+});
+
 export const isList = remembered<boolean>(function* (checker, type) {
   return checker.isTupleType(type) || (yield* checker.isArrayType.gen(type));
 });

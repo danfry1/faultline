@@ -530,7 +530,7 @@ async function handler(request: Request): Promise<Response> {
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
 - A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
 
-> **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes.
+> **Don't send `error.toJSON()` to clients.** It is the format for logs and trusted services, and includes `data`, `context` and the stacks of native causes. `Response.json(error)` and `Response.json(result)` send the same. The `no-leaked-error` lint rule reports them.
 
 ### Typed Errors in the Client
 
@@ -685,6 +685,7 @@ Stacks are captured in every environment. Creating an error costs a few microsec
 
 | Rule | Description |
 |---|---|
+| `faultline/no-leaked-error` | Disallow sending an error or a `Result` to a client with its private data (on in every preset) |
 | `faultline/no-unused-result` | Disallow ignoring a returned `Result`, which loses its error (on in every preset) |
 | `faultline/no-raw-throw` | Enforce typed error factories over `throw new Error()` |
 | `faultline/uncovered-catch` | Ensure catch blocks and `attempt` keep all throwable error types |
