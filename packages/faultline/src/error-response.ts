@@ -48,7 +48,7 @@ export function toErrorResponse<E>(
  *
  * A response from something else, such as a proxy's HTML page, becomes
  * `System.Unexpected` with the status in `data.status` and the body as its
- * cause. Never rejects.
+ * cause. Never rejects. `fetchResult` does this for you.
  *
  * @example
  * ```ts

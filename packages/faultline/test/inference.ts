@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fromErrorResponse, fromProblemDetails, throws, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fetchResult, fromErrorResponse, fromProblemDetails, throws, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -287,6 +287,21 @@ export const responses = async () => {
   toErrorResponse(ok(1));
   return fromResponse satisfies typeof received;
 };
+type Fetched<R> = R extends Promise<Result<infer T, infer E>> ? [T, E extends { _tag: infer Tag } ? Tag : never] : never;
+declare const isAddress: (value: unknown) => value is Address;
+const bare = () => fetchResult('/');
+const typed = () => fetchResult('/', { errors: Wire.Invalid, data: isAddress, signal: AbortSignal.timeout(1) });
+const schema = () => fetchResult('/', { method: 'POST', data: dateSchema });
+export type _fetched = [
+  Expect<Equal<Fetched<ReturnType<typeof bare>>, [unknown, 'System.Unexpected']>>,
+  Expect<Equal<
+    Fetched<ReturnType<typeof typed>>,
+    [Address, 'Wire.Invalid' | 'System.Unexpected' | 'System.Combined' | 'System.Cancelled' | 'System.Timeout']
+  >>,
+  Expect<Equal<Fetched<ReturnType<typeof schema>>, [Date, 'System.Unexpected']>>,
+];
+// @ts-expect-error a function that proves nothing about the type
+export const unproven = () => fetchResult<Address>('/', { data: (value) => value !== null });
 const one = fromProblemDetails({}, Wire.Invalid);
 export type _one = Expect<Equal<Exclude<(typeof one)['_tag'], `System.${string}`>, 'Wire.Invalid'>>;
 defineErrors('Ok', {

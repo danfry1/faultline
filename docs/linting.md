@@ -91,7 +91,7 @@ Booking errors.ts
   SoldOut  409  clients see seatsLeft
     created     openStore.hold (store.ts:29)
     reaches     openStore.reserve, book, createBooking
-    handled     submit (client.ts:22)
+    handled     submit (client.ts:24)
     ends in     serve
 ```
 

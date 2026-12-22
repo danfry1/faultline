@@ -33,7 +33,7 @@ describe('faultline', () => {
       exposed: ['seatsLeft'],
       definedAt: { file: 'errors.ts', line: 16 },
       createdAt: [{ file: 'store.ts', line: 29, in: 'openStore.hold' }],
-      handledAt: [{ file: 'client.ts', line: 22, in: 'submit' }],
+      handledAt: [{ file: 'client.ts', line: 24, in: 'submit' }],
       endsIn: ['serve'],
       undeclaredBy: [],
     });

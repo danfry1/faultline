@@ -540,18 +540,18 @@ const SignupErrors = defineErrors('Signup', {
 });
 ```
 
-The response carries those fields. On the client, `fromErrorResponse` checks them and turns the response back into the same typed error:
+The response carries those fields. On the client, `fetchResult` checks them and turns the response back into the same typed error:
 
 ```ts
-import { err, flattenErrors, fromErrorResponse, isErr, ok } from 'faultline';
+import { fetchResult, flattenErrors, isErr } from 'faultline';
 
-async function signUp(form: FormData) {
-  const response = await fetch('/api/signup', { method: 'POST', body: form });
-  if (response.ok) return ok((await response.json()) as User);
-  return err(await fromErrorResponse(response, SignupErrors));
-}
+const result = await fetchResult('/api/signup', {
+  method: 'POST',
+  body: form,
+  errors: SignupErrors,
+  data: UserSchema, // a Zod schema, or a type guard
+});
 
-const result = await signUp(form);
 if (isErr(result)) {
   for (const e of flattenErrors(result.error)) {
     switch (e._tag) {
@@ -560,8 +560,12 @@ if (isErr(result)) {
       default:                    showBanner(e.message);
     }
   }
+} else {
+  showWelcome(result.value); // User
 }
 ```
+
+`fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
 
 `flattenErrors` lists the members of a combined error from `all()`, or the single error, so a form with one problem and a form with five take the same path.
 
@@ -684,10 +688,10 @@ npx faultline check                 # problems only; fails CI if there are error
 ```
 Booking errors.ts
   SoldOut  409  clients see seatsLeft
-    created  openStore.hold (store.ts:29)
-    reaches  openStore.reserve, book, createBooking
-    handled  submit (client.ts:22)
-    ends in  serve
+    created     openStore.hold (store.ts:29)
+    reaches     openStore.reserve, book, createBooking
+    handled     submit (client.ts:24)
+    ends in     serve
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `ends in` lists functions that call something failing with the error, and neither name it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, and boundaries that miss a case. Add `--json` to use the data yourself.
@@ -769,6 +773,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | Export | Description |
 |---|---|
 | `toErrorResponse(thrown, options?)` | Client-safe `Response` with that body, its status and content type |
+| `fetchResult(url, { errors, data, …init })` | `fetch` that returns the checked body or a typed error |
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
