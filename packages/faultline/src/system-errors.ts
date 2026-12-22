@@ -6,6 +6,8 @@ export interface UnexpectedErrorData {
   readonly name?: string;
   readonly message?: string;
   readonly detail?: unknown;
+  /** The HTTP status, if the error was read from a response. */
+  readonly status?: number;
 }
 
 /** Built-in system error factories for unexpected errors, timeouts, cancellation, serialization failures, and boundary violations. */

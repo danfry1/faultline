@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fromProblemDetails, throws, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fromErrorResponse, fromProblemDetails, throws, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -278,6 +278,15 @@ export type _wire = [
   Expect<Equal<Parameters<typeof Wire.Invalid>[0]['at'], Date>>,
   Expect<Equal<ReturnType<typeof Wire.Invalid>['code'], 'WIRE_INVALID'>>,
 ];
+export const responses = async () => {
+  const fromResponse = await fromErrorResponse(new Response(), [Wire]);
+  toErrorResponse(Wire.Plain());
+  // @ts-expect-error it was defined without a status
+  toErrorResponse(defineErrors('Wire', { Forgotten: {} }).Forgotten());
+  // @ts-expect-error a Result is not an error
+  toErrorResponse(ok(1));
+  return fromResponse satisfies typeof received;
+};
 const one = fromProblemDetails({}, Wire.Invalid);
 export type _one = Expect<Equal<Exclude<(typeof one)['_tag'], `System.${string}`>, 'Wire.Invalid'>>;
 defineErrors('Ok', {

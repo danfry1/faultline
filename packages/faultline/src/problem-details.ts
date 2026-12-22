@@ -128,7 +128,8 @@ type TagsWithoutStatus<E> = unknown extends E
       ? [Status] extends [undefined] ? Tag : never
       : never;
 
-type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
+/** Rejects an error whose type shows it was defined without a status. */
+export type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
   ? unknown
   : { readonly 'add a status to the definition of': TagsWithoutStatus<E> };
 
@@ -149,13 +150,13 @@ type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
  * Other `data`, `context`, `cause` and stacks are never included. `error.toJSON()`
  * does include them: that form is for logs and trusted services, not clients.
  *
+ * Where a handler returns a `Response`, use `toErrorResponse`.
+ *
  * @example
  * ```ts
- * const problem = toProblemDetails(error, { instance: request.url });
- * return Response.json(problem, {
- *   status: problem.status,
- *   headers: { 'content-type': 'application/problem+json' },
- * });
+ * // Express
+ * const problem = toProblemDetails(error, { instance: request.path });
+ * response.status(problem.status).type('application/problem+json').json(problem);
  * ```
  */
 export function toProblemDetails<E>(
@@ -181,7 +182,11 @@ export function toProblemDetails<E>(
 }
 
 /** Factories or groups created by `defineErrors`, or a list of them. */
-type ReceivableSource = { readonly [ReceivedOutput]: AppError };
+export type ReceivableSource = { readonly [ReceivedOutput]: AppError };
+export type ReceivedError<S> =
+  | ReceivedFrom<S>
+  | CombinedAppError<ReceivedFrom<S> | UnexpectedError>
+  | UnexpectedError;
 type ReceivedFrom<S> = S extends readonly (infer Item extends ReceivableSource)[]
   ? InferReceived<Item>
   : S extends ReceivableSource
@@ -214,13 +219,12 @@ function definitionsByCode(sources: unknown): Map<string, ErrorFactoryRuntimeMet
  * a proxy's HTML page, a code this client does not know, or a field that fails
  * its check. Never throws.
  *
+ * With a `Response` from `fetch`, use `fromErrorResponse`.
+ *
  * @example
  * ```ts
- * const response = await fetch(`/api/users/${id}`);
- * if (!response.ok) {
- *   const body = await response.json().catch(() => undefined);
- *   return err(fromProblemDetails(body, [UserErrors]));
- * }
+ * // axios
+ * const error = fromProblemDetails(thrown.response?.data, [UserErrors]);
  * ```
  */
 export function fromProblemDetails<
@@ -228,7 +232,7 @@ export function fromProblemDetails<
 >(
   body: unknown,
   sources: S,
-): ReceivedFrom<S> | CombinedAppError<ReceivedFrom<S> | UnexpectedError> | UnexpectedError;
+): ReceivedError<S>;
 export function fromProblemDetails(body: unknown, sources: unknown): AppError {
   const definitions = definitionsByCode(sources);
   const items = readField(body, 'errors');
@@ -278,8 +282,10 @@ function unrecognized(item: unknown, reason?: string): AppError {
   const message = [readField(item, 'detail'), readField(item, 'title')].find(
     (text): text is string => typeof text === 'string',
   );
+  const status = readField(item, 'status');
   return SystemErrors.Unexpected({
     ...(message !== undefined ? { message } : {}),
     ...(reason !== undefined ? { detail: reason } : {}),
+    ...(typeof status === 'number' ? { status } : {}),
   }).withCause(item);
 }

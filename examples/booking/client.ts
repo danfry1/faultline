@@ -1,4 +1,4 @@
-import { attemptAsync, err, flattenErrors, fromProblemDetails, gen, ok } from 'faultline';
+import { attemptAsync, err, flattenErrors, fromErrorResponse, gen, ok } from 'faultline';
 import { BookingErrors, type Booking, type BookingRequest } from './errors';
 
 export const createBooking = (baseUrl: string, booking: BookingRequest) =>
@@ -6,8 +6,8 @@ export const createBooking = (baseUrl: string, booking: BookingRequest) =>
     const response = yield* await attemptAsync(() =>
       fetch(`${baseUrl}/bookings`, { method: 'POST', body: JSON.stringify(booking) }),
     );
-    const body = yield* await attemptAsync(() => response.json() as Promise<unknown>);
-    return response.ok ? ok(body as Booking) : err(fromProblemDetails(body, BookingErrors));
+    if (!response.ok) return err(await fromErrorResponse(response, BookingErrors));
+    return ok(yield* await attemptAsync(() => response.json() as Promise<Booking>));
   });
 
 /** What the form shows. */

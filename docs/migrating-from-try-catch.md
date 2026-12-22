@@ -2,6 +2,8 @@
 
 Each step is useful by itself, and you can stop after any of them. Faultline errors are real `Error` objects, so old and new code can throw through each other while you migrate.
 
+Start with `npx faultline`. It lists every `throw new …` in the project by class and file, so you can see which classes matter most.
+
 ## 1. Replace the classes
 
 ```ts
@@ -79,20 +81,16 @@ async function createUser(email: string) {
 
 ## 3. Replace the error middleware
 
-Most codebases have one place that turns errors into responses, with a branch per class. `toProblemDetails` replaces the branches:
+Most codebases have one place that turns errors into responses, with a branch per class. `toErrorResponse` replaces the branches:
 
 ```ts
-import { fromUnknown, toProblemDetails } from 'faultline';
+import { fromUnknown, toErrorResponse } from 'faultline';
 
 function errorResponse(thrown: unknown) {
   const error = fromUnknown(thrown);
   logger.error({ ...error.toJSON(), stack: error.stack });
 
-  const problem = toProblemDetails(thrown);
-  return Response.json(problem, {
-    status: problem.status,
-    headers: { 'content-type': 'application/problem+json' },
-  });
+  return toErrorResponse(thrown);
 }
 ```
 
@@ -101,7 +99,7 @@ function errorResponse(thrown: unknown) {
 **The body changes shape.** If existing clients read other fields, send those as well while they move over:
 
 ```ts
-const problem = toProblemDetails(error, {
+const response = toErrorResponse(error, {
   // Called for 5xx errors too, so send only what a client may see
   extensions: (e) => ({ error: e.status && e.status < 500 ? e.code : 'INTERNAL_ERROR' }),
 });

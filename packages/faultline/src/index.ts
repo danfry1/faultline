@@ -82,6 +82,8 @@ export { narrowError, isErrorTag, throws } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
 
 export { fromProblemDetails, toProblemDetails } from './problem-details';
+export { fromErrorResponse, toErrorResponse } from './error-response';
+export type { ErrorResponseOptions, ResponseBody } from './error-response';
 export type { ProblemDetails, ProblemDetailsOptions, ProblemItem } from './problem-details';
 
 export { defineBoundary } from './boundary';
