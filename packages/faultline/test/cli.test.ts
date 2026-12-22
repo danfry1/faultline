@@ -85,14 +85,15 @@ describe('faultline', () => {
     };
 
     expect(destinations('Order.Missing')).toEqual({
-      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'sendsAnother'], endsIn: ['logged'],
+      sentBy: ['direct', 'throughHelpers', 'combined', 'exceptClosed', 'wholeResult', 'genericResult', 'sendsAnother'],
+      endsIn: ['onlyDescribed', 'logged'],
     });
     expect(destinations('Order.Closed')).toEqual({
       sentBy: ['direct', 'ownError', 'throughHelpers'], endsIn: ['logged', 'sendsAnother'],
     });
     expect(functions.find(({ name }) => name === 'checkBoth')?.errors).toEqual(['Order.Missing', 'System.Combined']);
     expect(problems).toEqual([expect.objectContaining({
-      code: 'sent-without-status', message: 'Order.Internal has no status, so clients of direct get a bare 500.', line: 6,
+      code: 'sent-without-status', message: 'Order.Internal has no status, so clients of direct get a bare 500.', line: 7,
     })]);
   });
 

@@ -850,14 +850,16 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
-  /** Records the errors that are arguments of `call`, as in `toErrorResponse(error)` or `respond(error)`. */
+  /** Records the errors in the arguments of `call`, as in `toErrorResponse(error)`, `respond(error)` or `send(result)`. */
   function addGiven(call: TS.CallExpression, checker: Checker): void {
     const around = functions.get(functionAround(call) ?? '');
     const name = calleeName(call) ?? '';
     const to = SENDS.has(name) ? 'client' : resolveFunction(call.expression, checker);
     if (!around || !to) return;
-    const read = name === 'toClientResult' ? failureTags : valueTags;
-    const tags = call.arguments.flatMap((argument) => read(checker, checker.getTypeAtLocation(argument)));
+    // A function of the project may take either
+    const read = name === 'toClientResult' ? [failureTags] : to === 'client' ? [valueTags] : [valueTags, failureTags];
+    const types = call.arguments.map((argument) => checker.getTypeAtLocation(argument));
+    const tags = unique(types.flatMap((type) => read.flatMap((tagsOf) => tagsOf(checker, type))));
     if (tags.length > 0) around.gives.push({ to, tags });
   }
 

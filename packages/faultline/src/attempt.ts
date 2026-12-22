@@ -2,7 +2,7 @@ import type { AppError } from './error';
 import { wrapAsUnexpected } from './from-unknown';
 import { safeGet } from './redaction';
 import { err, ok } from './result';
-import type { Result } from './result';
+import type { Includes, Result } from './result';
 import { abortError } from './system-errors';
 import type { CancelledError, TimeoutError, UnexpectedError } from './system-errors';
 import { isOneOf } from './typed-promise';
@@ -42,11 +42,9 @@ type Kept<E> = E extends ErrorSource ? Extract<InferErrors<E>, AppError> : never
 type Aborted<S> = [S] extends [undefined] ? never : CancelledError | TimeoutError;
 
 /** `attempt` cannot catch a rejection: an async function belongs in `attemptAsync`. */
-type NotPromise<T> = 0 extends 1 & T
-  ? unknown
-  : T extends PromiseLike<unknown>
-    ? { readonly 'this function is async: use attemptAsync': never }
-    : unknown;
+type NotPromise<T> = [Includes<T, PromiseLike<unknown>>] extends [true]
+  ? { readonly 'this function is async: use attemptAsync': never }
+  : unknown;
 
 function toError(
   thrown: unknown,
