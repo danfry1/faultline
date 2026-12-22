@@ -33,7 +33,7 @@ export interface ResponseBody {
  * ```
  */
 export function toErrorResponse<E>(
-  thrown: E & RequireStatus<E> & NotResult<E>,
+  thrown: NotResult<E, E & RequireStatus<E>>,
   { headers, ...options }: ErrorResponseOptions = {},
 ): Response {
   const problem = toProblemDetails<unknown>(thrown, options);

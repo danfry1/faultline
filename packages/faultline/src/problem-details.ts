@@ -164,7 +164,7 @@ export type RequireStatus<E> = [TagsWithoutStatus<E>] extends [never]
  * ```
  */
 export function toProblemDetails<E>(
-  thrown: E & RequireStatus<E> & NotResult<E>,
+  thrown: NotResult<E, E & RequireStatus<E>>,
   options: ProblemDetailsOptions = {},
 ): ProblemDetails {
   const error = fromUnknown(thrown as unknown);

@@ -104,7 +104,7 @@ function getTagsForSource(source: object): ReadonlySet<string> {
  * wrapped as a `System.Unexpected` error with the original as cause.
  */
 export function narrowError<S extends ErrorSource, T = unknown>(
-  thrown: T & NotResult<T>,
+  thrown: NotResult<T>,
   sources: S,
 ): InferErrors<S> | UnexpectedError {
   return isOneOf(thrown, sources) ? thrown : wrapAsUnexpected(thrown);

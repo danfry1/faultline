@@ -53,6 +53,12 @@ export type _match = [
 
 // @ts-expect-error 'T.B' is not handled
 load(1).match({ ok: () => 1, 'T.A': () => 2 });
+declare const maybeHandled: { ok: () => number; 'T.A': () => number; 'T.B'?: () => number };
+// @ts-expect-error 'T.B' may be absent
+load(1).match(maybeHandled);
+declare const maybeWildcard: { ok: () => number; _?: () => number };
+// @ts-expect-error '_' may be absent
+load(1).match(maybeWildcard);
 // @ts-expect-error 'T.Typo' is not a possible tag
 load(1).match({ ok: () => 1, 'T.A': () => 2, 'T.B': () => 3, 'T.Typo': () => 4 });
 // @ts-expect-error 'T.Typo' is not a possible tag, with handlers of different types
@@ -372,6 +378,8 @@ defineErrors('Bad', {
   FixedMessage: { status: 503, message: 'm', expose: { x: 'string' } },
   // @ts-expect-error the check is for another type
   Wrong: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'number' } },
+  // @ts-expect-error the check may be for another type
+  Unsure: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'string' as 'string' | 'number' } },
   // @ts-expect-error the client would believe any string is 'asc' | 'desc'
   Wide: { status: 400, message: (d: { sort: 'asc' | 'desc' }) => d.sort, expose: { sort: 'string' } },
   // @ts-expect-error the client would reject 'desc'
