@@ -565,6 +565,8 @@ if (isErr(result)) {
 }
 ```
 
+To document the same responses in OpenAPI, spread `errorResponses(SignupErrors)` from `faultline/openapi` into the operation's `responses`. See [the guide](https://danfry1.github.io/faultline/docs/server-and-client.html#document-it-with-openapi).
+
 `fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
 
 `flattenErrors` lists the members of a combined error from `all()`, or the single error, so a form with one problem and a form with five take the same path.
@@ -796,6 +798,7 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `fetchResult(url, { errors, data, …init })` | `fetch` that returns the checked body or a typed error |
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
+| `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |

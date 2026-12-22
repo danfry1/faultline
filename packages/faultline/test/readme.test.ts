@@ -91,6 +91,7 @@ declare const userToHttp: Boundary<UserError, Infer<typeof HttpErrors.NotFound>>
 
 const TYPES = ['AppError', 'Boundary', 'Infer', 'Result', 'StandardSchema', 'TypedPromise'];
 const HEADER = `import { expectErr, expectErrTag, expectOk, expectThrown } from 'faultline/test';
+import { errorResponses } from 'faultline/openapi';
 import { ${Object.keys(faultline).join(', ')} } from 'faultline';
 import type { ${TYPES.join(', ')} } from 'faultline';`;
 
@@ -117,7 +118,7 @@ test('every TypeScript snippet in the README and docs compiles', () => {
         }
         return '';
       })
-      .replace(/^import .* from 'faultline\/test';$/gm, '')
+      .replace(/^import .* from 'faultline\/(?:test|openapi)';$/gm, '')
       // One snippet starts at the catch block of the snippet before it
       .replace(/^catch \(/, 'try {} catch (');
     const file = `${root}snippet-${sources.size}.ts`;
@@ -137,6 +138,7 @@ test('every TypeScript snippet in the README and docs compiles', () => {
     paths: {
       faultline: [`${root}packages/faultline/src/index.ts`],
       'faultline/test': [`${root}packages/faultline/src/test.ts`],
+      'faultline/openapi': [`${root}packages/faultline/src/openapi.ts`],
     },
   };
   const host = ts.createCompilerHost(options);

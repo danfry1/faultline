@@ -32,6 +32,16 @@
         "types": "./dist/test.d.cts",
         "default": "./dist/test.cjs"
       }
+    },
+    "./openapi": {
+      "import": {
+        "types": "./dist/openapi.d.ts",
+        "default": "./dist/openapi.js"
+      },
+      "require": {
+        "types": "./dist/openapi.d.cts",
+        "default": "./dist/openapi.cjs"
+      }
     }
   },
   "files": [
@@ -41,7 +51,7 @@
     "CHANGELOG.md"
   ],
   "scripts": {
-    "build": "tsdown src/index.ts src/test.ts --format esm,cjs --dts && tsdown src/cli/index.ts --format esm --no-dts --out-dir dist/cli",
+    "build": "tsdown src/index.ts src/test.ts src/openapi.ts --format esm,cjs --dts && tsdown src/cli/index.ts --format esm --no-dts --out-dir dist/cli",
     "test": "bun test",
     "typecheck": "node ../../node_modules/@typescript/native/bin/tsc --noEmit && tsc -p tsconfig.compat.json",
     "prepublishOnly": "bun run typecheck && bun run test && bun run build"

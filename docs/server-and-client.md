@@ -130,4 +130,31 @@ Without `fetch`, give the parsed body to `fromProblemDetails(body, SignupErrors)
 
 Narrow received errors by `_tag`. `isErrorTag` and `narrowError` describe the full server-side `data`.
 
+## Document it with OpenAPI
+
+`errorResponses` from `faultline/openapi` describes the same responses for an OpenAPI document. They come from the definitions, so they change when an error does:
+
+```ts
+import { errorResponses } from 'faultline/openapi';
+
+const signUp = {
+  summary: 'Create an account',
+  responses: {
+    201: { description: 'Created' },
+    ...errorResponses(SignupErrors),
+  },
+};
+// 409 → 'Conflict: SIGNUP_EMAIL_TAKEN', with a schema for the body
+// 422 → 'Unprocessable Content: SIGNUP_INVALID_FIELD', …
+// 500 → 'Internal Server Error', which anything unexpected becomes
+```
+
+Pass the errors that the route can send: a group, or a list such as `[SignupErrors.EmailTaken, UserErrors]`. `npx faultline` shows them under `sent by`.
+
+- **It describes what clients get.** An error that stays hidden is only a status, without its code. Fields that are not in `expose` are not mentioned.
+- **For a handler that uses `all()`**, add `{ combined: true }` to describe several errors in one response.
+- **Checks from `expose` become schemas.** Zod 4.2, ArkType 2.1.28 and other libraries with [Standard JSON Schema](https://standardschema.dev/json-schema) describe themselves. For a type guard, the schema allows any value.
+- **OpenAPI 3.0** needs `{ version: '3.0' }` if you use such a library. Everything else is the same in both versions.
+- **`extensions` are not included**, as they are made for each response.
+
 [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking) is a small app with a server, a database and a form that share one file of definitions.
