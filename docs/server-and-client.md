@@ -65,6 +65,45 @@ fastify.setErrorHandler((thrown, request, reply) => {
 
 A framework's own errors, such as Fastify's validation errors, are not faultline errors, so they are sent as a 500. Convert the ones a client should see to an error of your own first.
 
+### Next.js
+
+Next.js has no error handler for the whole app. A route handler that throws answers with a bare 500, whatever the status of the error, so wrap each one:
+
+```ts
+type Handler = (request: Request) => Promise<Response>;
+
+const withErrors = (handler: Handler): Handler => async (request) => {
+  try {
+    return await handler(request);
+  } catch (thrown) {
+    unstable_rethrow(thrown); // from 'next/navigation'
+    logger.error(fromUnknown(thrown).toJSON());
+    return toErrorResponse(thrown);
+  }
+};
+
+// app/api/user/route.ts: export const GET = …
+const GET = withErrors(async (request) => Response.json(await getUser(request)));
+```
+
+`redirect` and `notFound` work by throwing, and `unstable_rethrow` lets Next.js have those. Without it, a redirect becomes a 500.
+
+Server actions cannot send an error or a `Result` to the browser. In production, Next.js removes the message and data of an error that is thrown, and a successful `Result` arrives as an empty list. Return the value, or the problem:
+
+```ts
+// 'use server'
+async function findUserAction(id: string) {
+  const result = await findUser(id);
+  return isErr(result) ? { problem: toProblemDetails(result.error) } : { user: result.value };
+}
+
+// In the component
+const response = await findUserAction(id);
+if (response.problem) showBanner(fromProblemDetails(response.problem, UserErrors).message);
+```
+
+[`npx faultline check`](./linting.md#nextjs) finds the route handlers and actions that get this wrong.
+
 ## Handle it in the client
 
 An error can keep its type across the network. List the `data` fields a client may see in `expose`, with a check for each, and share the definitions between server and client:
@@ -165,7 +204,7 @@ Pass the errors that the route can send: a group, or a list such as `[SignupErro
 routes.ts:12: warning: User.Banned can be sent by POST /signup, but its API docs do not list it.
 ```
 
-It works for routes in Express, Hono and Fastify, whose docs use `errorResponses` and are either given to the route, or have the same method and path in `paths`. A status that you describe yourself counts as listed. If part of the docs cannot be read, such as a spread of generated ones, or two routes match, it says nothing.
+It works for routes in Express, Hono, Fastify and Next.js, whose docs use `errorResponses` and are either given to the route, or have the same method and path in `paths`. A status that you describe yourself counts as listed. If part of the docs cannot be read, such as a spread of generated ones, or two routes match, it says nothing.
 
 Errors of middleware for the whole app are not checked, and neither are ones that clients see as a plain 500.
 
