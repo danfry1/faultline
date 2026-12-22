@@ -17,16 +17,27 @@ import type { FieldCheck } from './expose';
 import { titleOf } from './problem-details';
 
 /** The part of JSON Schema that is used here. It means the same in OpenAPI 3.0 and 3.1. */
-export interface JsonSchema {
+export type JsonSchema = ArraySchema | ValueSchema;
+
+interface SchemaBase {
   title?: string;
   description?: string;
-  type?: 'object' | 'array' | 'string' | 'number' | 'integer' | 'boolean';
   enum?: (string | number | boolean)[];
   properties?: Record<string, JsonSchema>;
   required?: string[];
-  items?: JsonSchema;
   minItems?: number;
   anyOf?: JsonSchema[];
+}
+
+// Apart, as they are in the types of other OpenAPI packages, so that a schema fits those
+interface ArraySchema extends SchemaBase {
+  type: 'array';
+  items: JsonSchema;
+}
+
+interface ValueSchema extends SchemaBase {
+  type?: 'object' | 'string' | 'number' | 'integer' | 'boolean';
+  items?: undefined;
 }
 
 /** An OpenAPI response object. */
