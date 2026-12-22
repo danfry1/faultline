@@ -149,6 +149,6 @@ For a `ResultAsync`, `await` it first. Start with the functions that call nothin
 
 ## What you can use next
 
-- [`toProblemDetails`](./server-and-client.md#send-a-response) replaces the function that maps errors to status codes.
-- [`fromProblemDetails`](./server-and-client.md#handle-it-in-the-client) gives the client the same typed errors.
+- [`toErrorResponse`](./server-and-client.md#send-a-response) replaces the function that maps errors to status codes.
+- [`fetchResult`](./server-and-client.md#handle-it-in-the-client) gives the client the same typed errors.
 - [`transaction`](./transactions.md) rolls back when a step returns an error. With neverthrow, returning an `err` from a transaction callback commits it.

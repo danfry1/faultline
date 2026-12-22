@@ -93,7 +93,7 @@ User errors.ts
     undeclared  getUser
 ```
 
-`undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./linting.md#command-line).
+`undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./command-line.md).
 
 ## Where to go next
 

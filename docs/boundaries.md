@@ -4,7 +4,7 @@ You often do not need this page. [`toProblemDetails`](./server-and-client.md#sen
 
 ## Map one group to another
 
-Map domain errors to HTTP errors (or any other layer) with `defineBoundary`. The mapping is exhaustive — add a new domain error and the compiler tells you to add a handler.
+`defineBoundary` takes a function for each error of the group. When someone adds an error, it does not compile until there is one for it:
 
 ```ts
 import { defineBoundary } from 'faultline';
@@ -26,10 +26,14 @@ const userToHttp = defineBoundary({
 });
 
 const httpError = userToHttp(domainError);
-// Original error preserved as .cause, boundary context auto-added
+// Http.NotFound, with the User.NotFound as its cause
 ```
 
-The original error is always set as the mapped error's `.cause` — even if a handler sets its own cause, the boundary overwrites it. If an error whose tag isn't in `map` reaches the boundary (only possible via an `any`, a cast, or an error from outside the source group — exhaustive typing prevents it otherwise), the boundary **throws** `System.BoundaryViolation`. Since boundaries usually sit at a transport edge, either wrap the call or use the non-throwing variant:
+The original error becomes the `cause` of the new one, even if a handler sets another.
+
+## Errors that are not in the map
+
+The compiler makes sure that `map` is complete, but an `any` or a cast can still let another error through. The boundary then throws `System.BoundaryViolation`. Where a throw would do harm, use `try`, which returns a `Result`:
 
 ```ts
 const result = userToHttp.try(domainError); // Result<HttpError, System.BoundaryViolation>

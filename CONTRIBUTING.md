@@ -36,6 +36,8 @@ bun run typecheck    # tsc --noEmit across every package
 bun run test         # all tests; packages/faultline enforces a coverage gate
 bun run lint         # oxlint
 bun run build        # build all packages
+bun run limits       # check bundle size and type-checking cost, after a build
+bun run site         # build website/docs from docs/*.md, and check its links
 ```
 
 Per-package: `bun --filter '<package-name>' <script>`.
