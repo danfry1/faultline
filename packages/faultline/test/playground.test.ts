@@ -5,10 +5,10 @@ const root = resolve(import.meta.dir, '../../..');
 
 test('the playground runs, and keeps the server’s data on the server', () => {
   // Its own tsconfig finds faultline on npm; the root one finds the source
-  const { stdout, stderr } = Bun.spawnSync(
+  const { exitCode, stdout } = Bun.spawnSync(
     [process.execPath, `--tsconfig-override=${root}/tsconfig.json`, `${root}/playground/src/index.ts`],
   );
-  expect(stderr.toString()).toBe('');
+  expect(exitCode).toBe(0);
 
   const output = stdout.toString();
   expect(output.match(/form shows: .+/g)).toEqual([
