@@ -25,6 +25,8 @@ bun install
 
 `examples/`, `playground/`, and `test/fixtures/` are development-only and are not published.
 
+`playground/` is a separate project that installs faultline from npm, so that it runs in the browser on StackBlitz. Keep it to what the latest release can do.
+
 ## Development commands
 
 Run from the repo root:
