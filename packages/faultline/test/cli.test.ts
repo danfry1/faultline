@@ -180,7 +180,7 @@ describe('faultline', () => {
     expect(callers('global error page /')).toEqual(expect.arrayContaining(['layout /', 'layout /orders']));
     expect(callers('page /orders/:path*')).toEqual(['Card']);
     expect(errors.find(({ tag }) => tag === 'User.Missing')).toMatchObject({
-      sentBy: expect.arrayContaining(['withErrors', 'described action', 'PUT /api/users/:id']),
+      sentBy: expect.arrayContaining(['withErrors', 'described action', 'sending action', 'PUT /api/users/:id']),
       // Not a route, as its folder is private
       undeclaredBy: ['getUser', 'GET'],
     });

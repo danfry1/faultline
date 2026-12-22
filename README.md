@@ -569,6 +569,8 @@ if (isErr(result)) {
 }
 ```
 
+Server actions and RPC calls have no `Response`. Return `toClientResult(result)` from those, and read it with `fromClientResult(await signUp(form), SignupErrors)`. It does not compile if the server can send a 4xx error that `SignupErrors` leaves out. See [the guide](https://danfry1.github.io/faultline/docs/server-and-client.html#without-a-response).
+
 To document the same responses in OpenAPI, spread `errorResponses(SignupErrors)` from `faultline/openapi` into the operation's `responses`. See [the guide](https://danfry1.github.io/faultline/docs/server-and-client.html#document-it-with-openapi).
 
 `fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
@@ -804,6 +806,8 @@ The command comes with the `faultline` package. It and the lint rules need TypeS
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `toClientResult(result, options?)` | Client-safe plain object of a `Result`, for server actions and RPC |
+| `fromClientResult(sent, sources)` | Restore that `Result`, with typed errors |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |
 | `serializeResult(result)` | Serialize a `Result` |
