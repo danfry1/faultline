@@ -1,12 +1,16 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { ts } from '../utils/compiler';
 import { errorTags, factoryTags, thrownTags } from '../utils/type-analysis';
+import type { Question } from '../utils/type-analysis';
 import { analyzeCatch, rejectionHandlerOf, walkNode } from '../utils/catch-clause';
 import type { Handler } from '../utils/catch-clause';
 import { createRule } from '../utils/create-rule';
 import { getTypeServices } from '../utils/type-services';
 
 interface Failure { readonly tag: string; readonly functionName: string }
+
+/** Code that can fail, and the question which errors it throws. */
+interface Source { readonly functionName: string; readonly tags: Question<string[]> }
 
 export const uncoveredCatch = createRule({
   name: 'uncovered-catch',
@@ -29,7 +33,7 @@ export const uncoveredCatch = createRule({
   create(context) {
     const services = getTypeServices(context);
     if (!services) return {};
-    const { checker, toTs } = services;
+    const { checker, toTs, ask } = services;
 
     /** What to call a function in a message: `this.repo.find`, or only `find` when it is a long expression. */
     const nameOf = (callee: TSESTree.Node): string => {
@@ -40,8 +44,15 @@ export const uncoveredCatch = createRule({
         : '(unknown)';
     };
 
-    const thrownBy = (call: TSESTree.CallExpression): string[] =>
-      thrownTags(checker, [checker.getResolvedSignature(toTs(call))]);
+    function* thrownBy(call: TSESTree.CallExpression): Question<string[]> {
+      return yield* thrownTags(checker, [yield* checker.getResolvedSignature.gen(toTs(call))]);
+    }
+
+    function* typeTags(expression: TSESTree.Node): Question<string[]> {
+      return yield* errorTags(checker, yield* checker.getTypeAtLocation.gen(toTs(expression)));
+    }
+
+    const handlers: { readonly handler: Handler; readonly sources: readonly Source[] }[] = [];
 
     return {
       // load(id).catch(() => null)
@@ -52,18 +63,17 @@ export const uncoveredCatch = createRule({
         // In `load().then(use).catch(…)`, report once for the chain
         const { callee } = node;
         if (callee.type === 'MemberExpression' && rejectionHandlerOf(callee.object) === fn) return;
-        const functionName = nameOf(callee);
-        checkHandler(
-          { node: fn, param: fn.params[0], body: fn.body },
-          thrownBy(node).map((tag) => ({ tag, functionName })),
-        );
+        handlers.push({
+          handler: { node: fn, param: fn.params[0], body: fn.body },
+          sources: [{ functionName: nameOf(callee), tags: thrownBy(node) }],
+        });
       },
 
       TryStatement(node: TSESTree.TryStatement) {
         if (!node.handler) return;
 
-        // Step 1: Collect all function calls in the try block and extract their error tags
-        const tryErrorTags: Failure[] = [];
+        // Step 1: Collect everything in the try block that can throw
+        const sources: Source[] = [];
 
         walkNode(context.sourceCode.visitorKeys, node.block, (astNode) => {
           // Don't descend into async function literals — throws inside async closures
@@ -83,28 +93,33 @@ export const uncoveredCatch = createRule({
             if (astNode.parent.block === astNode && astNode.parent.handler) return false;
           }
 
-          let tags: string[] = [];
-          let functionName = '(unknown)';
-
           if (astNode.type === 'ThrowStatement' && astNode.argument) {
-            const thrown = toTs(astNode.argument);
-            tags = errorTags(checker, checker.getTypeAtLocation(thrown));
-            functionName = 'throw';
+            sources.push({ functionName: 'throw', tags: typeTags(astNode.argument) });
           } else if (astNode.type === 'CallExpression') {
             // `.catch(…)` in the try block deals with the errors itself
             if (rejectionHandlerOf(astNode)) return;
-            tags = thrownBy(astNode);
-            functionName = nameOf(astNode.callee);
-          }
-
-          for (const tag of tags) {
-            if (!tryErrorTags.some((t) => t.tag === tag)) {
-              tryErrorTags.push({ tag, functionName });
-            }
+            sources.push({ functionName: nameOf(astNode.callee), tags: thrownBy(astNode) });
           }
         });
 
-        checkHandler({ node: node.handler, param: node.handler.param, body: node.handler.body }, tryErrorTags);
+        handlers.push({
+          handler: { node: node.handler, param: node.handler.param, body: node.handler.body },
+          sources,
+        });
+      },
+
+      'Program:exit'() {
+        const answers = ask(handlers.flatMap(({ sources }) => sources.map(({ tags }) => tags)));
+        let next = 0;
+        for (const { handler, sources } of handlers) {
+          const failures = new Map<string, Failure>();
+          for (const { functionName } of sources) {
+            for (const tag of answers[next++] ?? []) {
+              if (!failures.has(tag)) failures.set(tag, { tag, functionName });
+            }
+          }
+          checkHandler(handler, [...failures.values()]);
+        }
       },
     };
 
@@ -122,7 +137,7 @@ export const uncoveredCatch = createRule({
       const { testedTags, passedOn, rethrows, wraps } = analyzeCatch(
         handler,
         context.sourceCode.visitorKeys,
-        { checker, toTs },
+        { checker, toTs, ask },
       );
 
       walkNode(context.sourceCode.visitorKeys, catchBody, (astNode) => {
@@ -152,13 +167,13 @@ export const uncoveredCatch = createRule({
           if (ts.isArrayLiteralExpression(tsSourcesNode)) {
             for (const element of tsSourcesNode.elements) {
               const elemType = checker.getTypeAtLocation(element);
-              const tags = factoryTags(checker, elemType);
+              const tags = ask([factoryTags(checker, elemType)]).flat();
               for (const tag of tags) coveredTags.add(tag);
             }
           } else {
             // Single source: narrowError(e, UserErrors)
             const sourcesType = checker.getTypeAtLocation(tsSourcesNode);
-            const tags = factoryTags(checker, sourcesType);
+            const tags = ask([factoryTags(checker, sourcesType)]).flat();
             for (const tag of tags) coveredTags.add(tag);
           }
         }

@@ -93,7 +93,7 @@ export function rejectionHandlerOf(promise: TSESTree.Node): TSESTree.Node | unde
 export function analyzeCatch(
   handler: Handler,
   visitorKeys: VisitorKeys,
-  { checker, toTs }: TypeServices,
+  { checker, toTs, ask }: TypeServices,
 ): CatchUsage {
   const name = handler.param?.type === 'Identifier' ? handler.param.name : undefined;
   const isCaughtError = (n: TSESTree.Node | null | undefined): boolean =>
@@ -126,7 +126,7 @@ export function analyzeCatch(
       const type = checker.getTypeAtLocation(toTs(source));
       const tags = type.isStringLiteralType()
         ? [type.value]
-        : factoryTags(checker, type);
+        : ask([factoryTags(checker, type)]).flat();
       for (const tag of tags) testedTags.add(tag);
     } else if (node.arguments.some((arg) => isCaughtError(arg))) {
       given = true;
