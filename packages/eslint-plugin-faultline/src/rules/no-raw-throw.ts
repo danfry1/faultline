@@ -1,5 +1,6 @@
 import { ESLintUtils } from '@typescript-eslint/utils';
 import type { TSESTree } from '@typescript-eslint/utils';
+import { isRethrow } from '../utils/catch-clause';
 
 const createRule = ESLintUtils.RuleCreator(
   (name) => `https://faultline.dev/rules/${name}`,
@@ -14,11 +15,12 @@ type Options = [{ allowAppErrors?: boolean }];
  * - Member expression calls: `UserErrors.NotFound(...)`, `SystemErrors.Timeout(...)`
  * - Chained calls: `UserErrors.NotFound(...).withCause(...).withContext(...)`
  * - PascalCase function calls: `NotFound(...)` (single factories from defineError)
+ * - `fromUnknown(...)` and `narrowError(...)`
  *
  * Does NOT allow (still flagged):
  * - Lowercase bare function calls: `doSomething()`, `createError()`
  * - Constructor calls: `new Error(...)`
- * - Literals, variables, etc.
+ * - Literals, variables other than a rethrown catch parameter, etc.
  */
 function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
   if (argument.type !== 'CallExpression') return false;
@@ -30,6 +32,9 @@ function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
 
   // PascalCase identifier call: NotFound(...) — single factory from defineError
   if (callee.type === 'Identifier' && /^[A-Z]/.test(callee.name)) return true;
+
+  // faultline's own converters return an AppError
+  if (callee.type === 'Identifier' && ['fromUnknown', 'narrowError'].includes(callee.name)) return true;
 
   return false;
 }
@@ -68,6 +73,9 @@ export const noRawThrow = createRule<Options, 'noRawThrow' | 'noRawThrowUseFacto
     return {
       ThrowStatement(node) {
         const argument = node.argument;
+
+        // `throw e` passes on an error that someone else threw
+        if (isRethrow(node)) return;
 
         if (options.allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
           // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode

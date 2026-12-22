@@ -80,7 +80,7 @@ Ensures a `catch` block accounts for every faultline error type the `try` block 
 
 ### `throw-type-mismatch`
 
-Inside functions that declare an error-typed return (`TypedPromise<T, E>`, `Result<T, E>`), ensures every `throw` — direct or transitively propagated through awaited calls — matches the declared error union. Catches drift between what a function says it can fail with and what it actually throws.
+Checks functions that declare their errors, with `throws(errors, fn)` or a `TypedPromise<T, E>` return type. Every `throw`, and every error of an awaited or returned call, must be declared or caught in the function.
 
 ## Known limitations
 

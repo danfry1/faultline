@@ -12,7 +12,7 @@ import {
   narrowError,
   serializeError,
   fromUnknown,
-  type TypedPromise,
+  throws,
   type Infer,
 } from 'faultline';
 
@@ -137,24 +137,21 @@ async function handleUpdateEmail(userId: string, email: string) {
 }
 
 // ============================================================================
-// STEP 5: TypedPromise — .catch() knows your error types (OPTIONAL upgrade)
+// STEP 5: throws — .catch() knows your error types (OPTIONAL upgrade)
 // ============================================================================
 
-// Annotate a const with TypedPromise — the async body still works as normal.
-// (TypeScript requires `async function` to return `Promise<T>`, so we use an arrow.)
-const getUserTyped: (
-  id: string,
-) => TypedPromise<User, Infer<typeof UserErrors.NotFound>> = async (id) => {
+// List what the function throws; arguments and return type are inferred.
+const getUserTyped = throws(UserErrors.NotFound, async (id: string): Promise<User> => {
   if (id === '1') return { id: '1', email: 'alice@example.com', name: 'Alice' };
   throw UserErrors.NotFound({ userId: id });
-};
+});
 
 async function typedPromiseExample() {
   // .catch() now receives typed error instead of `any`
   const user = await getUserTyped('missing').catch((e) => {
     // e is: Infer<typeof UserErrors.NotFound> | Error
-    if (isErrorTag(e, 'User.NotFound')) {
-      const { userId } = e.data as { userId: string };
+    if (isErrorTag(e, UserErrors.NotFound)) {
+      const { userId } = e.data;
       console.log(`User ${userId} not found, using guest`);
       return { id: userId, email: 'guest@example.com', name: 'Guest' };
     }
@@ -293,7 +290,7 @@ console.log(await checkout('1', 200));
 console.log('\n--- checkout: user not found ---');
 console.log(await checkout('missing', 50));
 
-console.log('\n--- TypedPromise .catch() ---');
+console.log('\n--- throws + .catch() ---');
 await typedPromiseExample();
 
 console.log('\n--- Structured logging ---');

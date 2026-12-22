@@ -1,4 +1,4 @@
-import { defineErrors } from 'faultline';
+import { defineErrors, fromUnknown } from 'faultline';
 
 const UserErrors = defineErrors('User', {
   NotFound: { status: 404, message: (data: { userId: string }) => `not found ${data.userId}` },
@@ -36,4 +36,13 @@ function wrappedRethrow(id: string): never {
   } catch (e) {
     throw UserErrors.Unauthorized();
   }
+}
+
+// 4. Rejection handlers rethrow too
+export const viaCatch = Promise.resolve().catch((e) => { throw e; });
+export const viaThen = Promise.resolve().then(() => 1, (e) => { throw e; });
+export const notCaught = [new Error('x')].map((e) => { throw e; });
+
+export function converted() {
+  try { JSON.parse(''); } catch (e) { throw fromUnknown(e); }
 }

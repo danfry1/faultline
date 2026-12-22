@@ -60,7 +60,7 @@
         <a href="#eslint-strict">ESLint Strict Config</a>
         <a href="#uncovered-catch">Uncovered Catch Detection</a>
         <a href="#throw-type-drift">Throw/Type Drift Detection</a>
-        <a href="#typed-promise">TypedPromise</a>
+        <a href="#typed-promise">Declaring Throws</a>
 
         <h4 data-stage="3">Stage 3: Result Types</h4>
         <a href="#ok-err">Result Types</a>
@@ -306,7 +306,7 @@ export default [
         </code>
       </div>
 
-      <p>Switching from <code>recommended</code> to <code>strict</code> adds two powerful rules: <strong>uncovered-catch</strong> (warns when a catch block doesn't handle all throwable error types) and <strong>throw-type-mismatch</strong> (errors when thrown errors don't match the <code>TypedPromise</code> declaration). You're still using <code>throw</code> and <code>catch</code> — but now the tooling ensures your catch blocks are complete.</p>
+      <p>Switching from <code>recommended</code> to <code>strict</code> adds two powerful rules: <strong>uncovered-catch</strong> (warns when a catch block doesn't handle all throwable error types) and <strong>throw-type-mismatch</strong> (errors when thrown errors aren't listed in <code>throws</code>). You're still using <code>throw</code> and <code>catch</code> — but now the tooling ensures your catch blocks are complete.</p>
 
       <!-- ── Uncovered Catch ───────────────────────────────── -->
 
@@ -335,56 +335,54 @@ try {
 
       <h2 id="throw-type-drift">Throw/Type Drift Detection</h2>
 
-      <p class="docs-problem">You declare a TypedPromise with certain error types but the function body throws different ones. They drift apart silently.</p>
+      <p class="docs-problem">You declare that a function throws certain errors, but its body throws different ones. They drift apart silently.</p>
 
       <div class="code-block">
         <button class="code-copy">Copy</button>
         <code>
-import type { TypedPromise, Infer } from 'faultline';
+import { throws } from 'faultline';
 
 // Declares only NotFound...
-const getUser: (id: string) => TypedPromise<User, Infer<typeof UserErrors.NotFound>> = async (id) => {
+const getUser = throws(UserErrors.NotFound, async (id: string) => {
   const user = await db.get(id);
   if (!user) throw UserErrors.NotFound({ userId: id });
   if (!user.active) throw UserErrors.Unauthorized();
   //                      ⚠ faultline/throw-type-mismatch:
-  //                        Unauthorized thrown but not declared in TypedPromise
+  //                        Unauthorized is not one of the errors this function declares
   return user;
-};
+});
         </code>
       </div>
 
-      <p>The <code>throw-type-mismatch</code> rule catches drift between what a function declares it can throw and what it actually throws. If you add a new throw statement, the linter flags it until you update the type annotation.</p>
+      <p>The <code>throw-type-mismatch</code> rule catches drift between what a function declares it can throw and what it actually throws. If you add a new throw statement, the linter flags it until you list the error.</p>
 
       <!-- ── TypedPromise ──────────────────────────────────── -->
 
-      <h2 id="typed-promise">TypedPromise</h2>
+      <h2 id="typed-promise">Declaring What a Function Throws</h2>
 
       <p class="docs-problem">Async functions always return <code>Promise&lt;T&gt;</code> — TypeScript doesn't let you declare what they throw.</p>
 
       <div class="code-block">
         <button class="code-copy">Copy</button>
         <code>
-import type { TypedPromise, Infer } from 'faultline';
+import { throws } from 'faultline';
 
-// TypeScript only allows Promise as an async function's return type, so annotate the variable
-const getUser: (
-  id: string,
-) => TypedPromise<User, Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized>> = async (id) => {
+// Arguments and return type are inferred
+const getUser = throws([UserErrors.NotFound, UserErrors.Unauthorized], async (id: string) => {
   const user = await db.get(id);
   if (!user) throw UserErrors.NotFound({ userId: id });
   if (!user.active) throw UserErrors.Unauthorized();
   return user;
-};
+});
 
 // The .catch() handler receives the typed error union
 const user = await getUser('42').catch((e) => {
-  // e: Infer<typeof UserErrors.NotFound> | Infer<typeof UserErrors.Unauthorized> | Error
+  // e: User.NotFound | User.Unauthorized | Error
 });
         </code>
       </div>
 
-      <p><code>TypedPromise&lt;T, E&gt;</code> is a zero-cost type annotation — it's just <code>Promise&lt;T&gt;</code> at runtime. But at the type level, it gives <code>.catch()</code> a typed error parameter instead of <code>any</code>. Combined with the <code>throw-type-mismatch</code> rule, you get compile-time and lint-time safety for thrown errors.</p>
+      <p><code>throws</code> returns your function unchanged. Only its type is different: it returns a <code>TypedPromise&lt;T, E&gt;</code>, which gives <code>.catch()</code> a typed error instead of <code>any</code> and tells the lint rules what to check. Write <code>TypedPromise</code> yourself in interfaces, where there is no body to infer from.</p>
 
       <!-- ────────────────────────────────────────────────────
            STAGE 3: RESULT TYPES

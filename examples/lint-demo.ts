@@ -12,8 +12,7 @@
 import {
   defineErrors,
   narrowError,
-  type TypedPromise,
-  type Infer,
+  throws,
 } from 'faultline';
 
 // ── Error definitions ──
@@ -40,20 +39,14 @@ const OtherErrors = defineErrors('Other', {
 
 // ── Functions with typed errors ──
 
-const getUser: (id: string) => TypedPromise<
-  { id: string; name: string },
-  Infer<typeof UserErrors.NotFound>
-> = async (id) => {
+const getUser = throws(UserErrors.NotFound, async (id: string) => {
   if (id === 'missing') throw UserErrors.NotFound({ userId: id });
   return { id, name: 'Alice' };
-};
+});
 
-const chargeCard: (userId: string) => TypedPromise<
-  void,
-  Infer<typeof PaymentErrors.Declined>
-> = async (userId) => {
+const chargeCard = throws(PaymentErrors.Declined, async (userId: string) => {
   if (userId === 'broke') throw PaymentErrors.Declined({ reason: 'insufficient funds' });
-};
+});
 
 // ── Rule: no-raw-throw (warning) ──
 // Raw throws bypass the typed error system.
@@ -97,28 +90,22 @@ async function unhandledCheckout(userId: string) {
 // ── Rule: throw-type-mismatch (error) ──
 // Detects when a throw statement doesn't match the function's declared error type.
 
-const getUserDrifted: (id: string) => TypedPromise<
-  { id: string; name: string },
-  Infer<typeof UserErrors.NotFound>
-> = async (id) => {
+const getUserDrifted = throws(UserErrors.NotFound, async (id: string) => {
   // ❌ throw-type-mismatch: throws Other.Custom but function declares User.NotFound
   if (id === 'missing') throw OtherErrors.Custom({ message: 'something went wrong' });
   return { id, name: 'Alice' };
-};
+});
 
 // ── Rule: throw-type-mismatch / transitive errors (error) ──
 // Detects when an awaited callee throws errors not declared in the enclosing function.
 
-const getUserLeaky: (id: string) => TypedPromise<
-  { id: string; name: string },
-  Infer<typeof UserErrors.NotFound>
-> = async (id) => {
+const getUserLeaky = throws(UserErrors.NotFound, async (id: string) => {
   // ❌ throw-type-mismatch (transitive): chargeCard() can throw Payment.Declined
   //    but getUserLeaky only declares User.NotFound — the error propagates silently
   await chargeCard(id);
   if (id === 'missing') throw UserErrors.NotFound({ userId: id });
   return { id, name: 'Alice' };
-};
+});
 
 // ── GOOD: fully covered — no lint errors ──
 

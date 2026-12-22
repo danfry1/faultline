@@ -2,41 +2,14 @@ import { ESLintUtils, TSESTree } from '@typescript-eslint/utils';
 import ts from 'typescript';
 import {
   extractErrorTagsFromType,
+  extractThrownTags,
   extractErrorTagsFromOutputType,
 } from '../utils/type-analysis';
+import { analyzeCatch, walkNode } from '../utils/catch-clause';
 
 const createRule = ESLintUtils.RuleCreator(
   (name) => `https://faultline.dev/rules/${name}`,
 );
-
-/**
- * Walk an ESTree subtree using the source code's visitor keys,
- * which avoids circular `parent` pointers.
- */
-function walkNode(
-  sourceCode: { visitorKeys: Record<string, readonly string[]> },
-  node: TSESTree.Node,
-  callback: (n: TSESTree.Node) => boolean | void,
-): void {
-  const skip = callback(node);
-  if (skip === false) return;
-
-  const keys = sourceCode.visitorKeys[node.type];
-  if (!keys) return;
-
-  for (const key of keys) {
-    const child = (node as unknown as Record<string, unknown>)[key];
-    if (Array.isArray(child)) {
-      for (const item of child) {
-        if (item && typeof item === 'object' && 'type' in item) {
-          walkNode(sourceCode, item as TSESTree.Node, callback);
-        }
-      }
-    } else if (child && typeof child === 'object' && 'type' in child) {
-      walkNode(sourceCode, child as TSESTree.Node, callback);
-    }
-  }
-}
 
 export const uncoveredCatch = createRule({
   name: 'uncovered-catch',
@@ -51,6 +24,8 @@ export const uncoveredCatch = createRule({
         'narrowError() is missing coverage for: [{{missingTags}}]. {{details}}. Add the missing error groups.',
       uncheckedCatch:
         'Catch block handles errors from {{functionNames}} which can throw [{{tags}}] but does not use narrowError() or isErrorTag() for typed handling.',
+      droppedError:
+        'This catch block does not handle [{{tags}}] from {{functionNames}}. Handle it, rethrow it, or pass the error on.',
     },
     schema: [],
   },
@@ -73,7 +48,7 @@ export const uncoveredCatch = createRule({
         // Step 1: Collect all function calls in the try block and extract their error tags
         const tryErrorTags: Array<{ tag: string; functionName: string }> = [];
 
-        walkNode(context.sourceCode, node.block, (astNode) => {
+        walkNode(context.sourceCode.visitorKeys, node.block, (astNode) => {
           // Don't descend into async function literals — throws inside async closures
           // are wrapped in rejected promises and cannot synchronously escape to the
           // enclosing catch block (e.g., setTimeout callbacks, .map handlers, etc.).
@@ -86,23 +61,29 @@ export const uncoveredCatch = createRule({
             return false;
           }
 
-          if (astNode.type !== 'CallExpression') return;
+          // A nested try with its own catch deals with its own errors; the rest of it does not
+          if (astNode !== node.block && astNode.parent?.type === 'TryStatement') {
+            if (astNode.parent.block === astNode && astNode.parent.handler) return false;
+          }
 
-          const tsNode = services.esTreeNodeToTSNodeMap.get(astNode);
-          if (!ts.isCallExpression(tsNode)) return;
-
-          const signature = checker.getResolvedSignature(tsNode);
-          if (!signature) return;
-
-          const returnType = checker.getReturnTypeOfSignature(signature);
-          const tags = extractErrorTagsFromType(checker, returnType);
-          if (tags.length === 0) return;
-
+          let tags: string[] = [];
           let functionName = '(unknown)';
-          if (astNode.callee.type === 'Identifier') {
-            functionName = astNode.callee.name;
-          } else if (astNode.callee.type === 'MemberExpression' && astNode.callee.property.type === 'Identifier') {
-            functionName = `${astNode.callee.object.type === 'Identifier' ? astNode.callee.object.name : '?'}.${astNode.callee.property.name}`;
+          const tsNode = services.esTreeNodeToTSNodeMap.get(astNode);
+
+          if (astNode.type === 'ThrowStatement' && astNode.argument) {
+            const thrown = services.esTreeNodeToTSNodeMap.get(astNode.argument);
+            tags = extractErrorTagsFromType(checker, checker.getTypeAtLocation(thrown));
+            functionName = 'throw';
+          } else if (ts.isCallExpression(tsNode) && astNode.type === 'CallExpression') {
+            const signature = checker.getResolvedSignature(tsNode);
+            if (!signature) return;
+            tags = extractThrownTags(checker, checker.getReturnTypeOfSignature(signature));
+
+            if (astNode.callee.type === 'Identifier') {
+              functionName = astNode.callee.name;
+            } else if (astNode.callee.type === 'MemberExpression' && astNode.callee.property.type === 'Identifier') {
+              functionName = `${astNode.callee.object.type === 'Identifier' ? astNode.callee.object.name : '?'}.${astNode.callee.property.name}`;
+            }
           }
 
           for (const tag of tags) {
@@ -117,11 +98,19 @@ export const uncoveredCatch = createRule({
         // Step 2: Check the catch block for narrowError() and other typed handling calls
         const catchBody = node.handler.body;
 
-        const typedHandlingNames = new Set(['narrowError', 'isErrorTag', 'isAppError', 'fromUnknown']);
+        const typedHandlingNames = new Set([
+          'narrowError', 'isErrorTag', 'isAppError', 'fromUnknown', 'toProblemDetails', 'serializeError',
+        ]);
         const narrowErrorCalls: TSESTree.CallExpression[] = [];
         let hasTypedHandling = false;
+        const { testedTags, passedOn, rethrows } = analyzeCatch(
+          node.handler,
+          context.sourceCode.visitorKeys,
+          checker,
+          (n) => services.esTreeNodeToTSNodeMap.get(n),
+        );
 
-        walkNode(context.sourceCode, catchBody, (astNode) => {
+        walkNode(context.sourceCode.visitorKeys, catchBody, (astNode) => {
           if (
             astNode.type === 'CallExpression' &&
             astNode.callee.type === 'Identifier'
@@ -166,7 +155,7 @@ export const uncoveredCatch = createRule({
             const uniqueMissing = [...new Set(missingTags.map((m) => m.tag))];
             const details = missingTags
               .filter((m, i, arr) => arr.findIndex((x) => x.tag === m.tag) === i)
-              .map((m) => `${m.functionName}() can throw ${m.tag}`)
+              .map((m) => `${m.functionName === 'throw' ? 'the try block throws' : `${m.functionName}() can throw`} ${m.tag}`)
               .join('; ');
 
             for (const call of narrowErrorCalls) {
@@ -180,7 +169,19 @@ export const uncoveredCatch = createRule({
               });
             }
           }
-        } else if (!hasTypedHandling) {
+        } else if (testedTags.size > 0) {
+          const dropped = tryErrorTags.filter((t) => !testedTags.has(t.tag));
+          if (dropped.length > 0 && !passedOn) {
+            context.report({
+              node: node.handler,
+              messageId: 'droppedError',
+              data: {
+                tags: dropped.map((t) => t.tag).join(', '),
+                functionNames: [...new Set(dropped.map((t) => t.functionName))].join(', '),
+              },
+            });
+          }
+        } else if (!hasTypedHandling && !rethrows) {
           const uniqueTags = [...new Set(tryErrorTags.map((t) => t.tag))];
           const functionNames = [...new Set(tryErrorTags.map((t) => t.functionName))];
 
