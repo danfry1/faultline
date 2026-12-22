@@ -1,5 +1,5 @@
 /* ── faultline – shared JS ─────────────────────────────────
-   Nav hamburger, syntax highlighter, copy buttons, install picker.
+   Syntax highlighter, copy buttons, install picker.
    Plain browser JS — no modules, no build step.
    All innerHTML usage processes only hardcoded token sets from static
    string constants defined in this file — never user input.
@@ -11,12 +11,12 @@ var codeKeywords = new Set([
   'const', 'let', 'var', 'async', 'await', 'return', 'new', 'throw',
   'if', 'else', 'try', 'catch', 'switch', 'case', 'default', 'break',
   'function', 'import', 'export', 'from', 'type', 'interface', 'extends',
-  'typeof', 'readonly', 'as', 'for', 'of', 'in', 'true', 'false',
+  'typeof', 'readonly', 'class', 'constructor', 'super', 'this', 'yield', 'void', 'declare', 'instanceof', 'satisfies', 'as', 'for', 'of', 'in', 'true', 'false',
 ])
 
 var codeTypes = new Set([
   'Promise', 'Result', 'AppError', 'Infer', 'TypedPromise',
-  'User', 'string', 'number', 'boolean', 'void', 'never', 'unknown',
+  'User', 'string', 'number', 'boolean', 'never', 'unknown',
   'Record', 'Partial', 'Extract', 'Exclude',
 ])
 
@@ -24,7 +24,8 @@ var codeFaultline = new Set([
   'defineErrors', 'defineError', 'defineBoundary', 'configureErrors',
   'ok', 'err', 'isOk', 'isErr', 'match', 'catchTag',
   'all', 'attempt', 'attemptAsync', 'gen', 'fromUnknown', 'narrowError',
-  'isAppError', 'isErrorTag', 'throws',
+  'isAppError', 'isErrorTag', 'throws', 'transaction', 'flattenErrors',
+  'toProblemDetails', 'fromProblemDetails', 'expectOk', 'expectErr', 'expectErrTag',
   'serializeError', 'deserializeError', 'serializeResult', 'deserializeResult',
   'SystemErrors', 'UserErrors', 'PaymentErrors', 'HttpErrors',
   'ValidationErrors', 'ErrorOutput',
@@ -36,72 +37,16 @@ enhanceCodeBlocks()
 bindCopyButtons()
 setupInstallPicker()
 
-// ── Nav hamburger ────────────────────────────────────────
-
-;(function () {
-  var hamburger = document.querySelector('.nav-hamburger')
-  var navLinks = document.querySelector('.nav-links')
-
-  if (hamburger && navLinks) {
-    hamburger.addEventListener('click', function () {
-      var expanded = hamburger.getAttribute('aria-expanded') === 'true'
-      hamburger.setAttribute('aria-expanded', String(!expanded))
-      navLinks.classList.toggle('open')
-    })
-
-    navLinks.addEventListener('click', function (e) {
-      if (e.target.tagName === 'A') {
-        hamburger.setAttribute('aria-expanded', 'false')
-        navLinks.classList.remove('open')
-      }
-    })
-  }
-})()
-
 // ── Syntax highlighter ───────────────────────────────────
 
 function enhanceCodeBlocks() {
-  var blocks = document.querySelectorAll('.code-block')
+  var blocks = document.querySelectorAll('.code-block code')
 
   for (var i = 0; i < blocks.length; i++) {
-    var block = blocks[i]
-    var code = block.querySelector('code')
-    if (!code) continue
-
-    var rawCode = normalizeCode(code.textContent || '')
-    var showLineNumbers = block.dataset.lineNumbers !== 'false'
-
-    block.dataset.rawCode = rawCode
-
-    if (block.dataset.compact === 'true') {
-      block.classList.add('is-compact')
-    }
-
-    var fragment = document.createDocumentFragment()
-    var lines = rawCode.split('\n')
-
-    for (var j = 0; j < lines.length; j++) {
-      var line = lines[j]
-      var lineElement = document.createElement('span')
-      lineElement.className = 'code-line'
-
-      if (showLineNumbers) {
-        var numberElement = document.createElement('span')
-        numberElement.className = 'code-line-no'
-        numberElement.textContent = String(j + 1)
-        lineElement.appendChild(numberElement)
-      }
-
-      var contentElement = document.createElement('span')
-      contentElement.className = 'code-line-content'
-      // highlightTS only processes hardcoded token sets from this file,
-      // not user-supplied content, so the resulting HTML is safe to assign.
-      contentElement.innerHTML = line.length === 0 ? '&nbsp;' : highlightTS(line)
-      lineElement.appendChild(contentElement)
-      fragment.appendChild(lineElement)
-    }
-
-    code.replaceChildren(fragment)
+    var lang = blocks[i].closest('.code-block').dataset.lang
+    if (lang === 'bash') continue
+    // highlightTS escapes everything it does not produce itself
+    blocks[i].innerHTML = blocks[i].textContent.split('\n').map(highlightTS).join('\n')
   }
 }
 
@@ -139,7 +84,7 @@ function highlightTS(line) {
       var id = readWhile(line, i, function (c) { return /[\w$]/.test(c) })
       var next = nextNonWS(line, id.end)
 
-      if (codeKeywords.has(id.text)) {
+      if (codeKeywords.has(id.text) && line[i - 1] !== '.') {
         html += wrap(esc(id.text), 'token-keyword')
       } else if (codeFaultline.has(id.text)) {
         html += wrap(esc(id.text), 'token-faultline')
@@ -191,10 +136,6 @@ function esc(text) {
     .replace(/>/g, '&gt;')
 }
 
-function normalizeCode(text) {
-  return text.replace(/^\n+/, '').replace(/\s+$/, '')
-}
-
 function readString(text, start, quote) {
   var i = start + 1
   while (i < text.length) {
@@ -234,12 +175,6 @@ function bindCopyButtons() {
     directButtons[i].addEventListener('click', handleDirectCopy)
   }
 
-  // Block copy — [data-copy-block] holds the target element's ID
-  var blockButtons = document.querySelectorAll('[data-copy-block]')
-  for (var j = 0; j < blockButtons.length; j++) {
-    blockButtons[j].addEventListener('click', handleBlockCopy)
-  }
-
   // Code block copy — .code-copy inside a .code-block
   var codeButtons = document.querySelectorAll('.code-copy')
   for (var k = 0; k < codeButtons.length; k++) {
@@ -252,19 +187,10 @@ function handleDirectCopy() {
   if (text) copyText(this, text)
 }
 
-function handleBlockCopy() {
-  var targetId = this.getAttribute('data-copy-block')
-  if (!targetId) return
-  var target = document.getElementById(targetId)
-  if (!target) return
-  var text = target.dataset.rawCode || target.textContent || ''
-  copyText(this, text)
-}
-
 function handleCodeCopy() {
   var block = this.closest('.code-block')
   if (!block) return
-  var text = block.dataset.rawCode || block.textContent || ''
+  var text = block.querySelector('code').textContent
   copyText(this, text)
 }
 
@@ -302,8 +228,10 @@ function setupInstallPicker() {
     allTabs[i].addEventListener('click', function () {
       for (var j = 0; j < allTabs.length; j++) {
         allTabs[j].classList.remove('is-active')
+        allTabs[j].setAttribute('aria-pressed', 'false')
       }
       this.classList.add('is-active')
+      this.setAttribute('aria-pressed', 'true')
 
       var pm = this.dataset.pm
       var cmd = commands[pm] || commands.npm

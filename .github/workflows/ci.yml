@@ -20,8 +20,12 @@ jobs:
       - run: bun run lint
       - run: bun run typecheck
       - run: bun run test # enforces the coverage gate in packages/faultline/bunfig.toml
+      - name: Build the website and check its links
+        run: bun run site
       - name: Build publishable packages
         run: bun --filter 'faultline' --filter 'eslint-plugin-faultline' build
+      - name: Check bundle size and type-checking cost
+        run: bun run limits
       - name: Validate faultline package exports
         working-directory: packages/faultline
         run: npm pack && npx @arethetypeswrong/cli ./faultline-*.tgz --ignore-rules no-resolution

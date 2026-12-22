@@ -1,7 +1,7 @@
 {
   "name": "faultline",
   "version": "0.2.0",
-  "description": "The incremental type-safe error system for TypeScript.",
+  "description": "Typed errors for TypeScript, from the database to the browser.",
   "author": "Daniel Fry",
   "license": "MIT",
   "type": "module",

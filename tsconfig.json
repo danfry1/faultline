@@ -14,5 +14,5 @@
       "faultline": ["./packages/faultline/src/index.ts"]
     }
   },
-  "include": ["examples/**/*.ts"]
+  "include": ["examples/**/*.ts", "scripts/**/*.ts"]
 }
