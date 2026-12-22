@@ -51,6 +51,11 @@ export function gen<Y extends Yielded, R>(
 export function gen<Y extends Yielded, R>(
   body: () => Generator<Y, R, unknown>,
 ): GenResult<Y, R>;
+// Never matches. A generator that yields a whole Result is reported against the last overload,
+// which would otherwise explain an async one as "this is not a sync generator".
+export function gen<G extends Generator<unknown, unknown, unknown> | AsyncGenerator<unknown, unknown, unknown>>(
+  body: () => G & { readonly 'write yield* instead of yield': never },
+): never;
 export function gen(
   body: () => Generator<Yielded, unknown> | AsyncGenerator<Yielded, unknown>,
 ): AnyResult | Promise<AnyResult> {

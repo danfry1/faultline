@@ -95,6 +95,18 @@ User errors.ts
 
 `undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./command-line.md).
 
+## When it does not compile
+
+Most messages say what to do, in the last line: `Property ''add a handler for'' is missing … 'add a handler for': "User.Banned"`. TypeScript words these itself, so they need a translation:
+
+| The compiler says | What to do |
+|---|---|
+| `Type 'Promise<…>' must have a '[Symbol.asyncIterator]()' method`, in `gen` | Add `await`: `yield* await findUser(id)` |
+| `Argument of type 'string' is not assignable to parameter of type 'AppError<…>'`, for `err('…')` | Create the error with a definition: `err(UserErrors.NotFound({ userId }))` |
+| `Property 'value' does not exist on type 'ResultErr<…>'` | Check for a failure first: `if (isErr(result)) return result;` |
+| `Argument of type 'AppError<…>' is not assignable to parameter of type 'ErrorSource'` | Pass the definition without calling it: `UserErrors.NotFound`, not `UserErrors.NotFound({ … })` |
+| `Argument of type 'E' is not assignable to parameter of type 'NotResult<…>'`, in a function of your own | Take `AppError` instead of a type parameter: `function send<T>(result: Result<T, AppError>)` |
+
 ## Where to go next
 
 - **Keep throwing.** [Throw and catch](./throw-and-catch.md) covers typed `catch` blocks, and having the linter check them.

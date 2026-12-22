@@ -49,6 +49,7 @@ Errors keep their type from the code that creates them to the browser that shows
 - `boundary.try(error)` returns a `Result` where the boundary would throw.
 - `flattenErrors` lists the members of a combined error, so that one handler per tag covers both.
 - `Result` methods infer every error of a function that returns several, without an annotation.
+- The compiler says what to do about common mistakes, such as `'add a handler for': "User.Banned"` or `'write yield* instead of yield'`.
 - `expectThrown` from `faultline/test` checks code that throws. The other helpers show the error's data when they fail.
 
 **The `faultline` command**

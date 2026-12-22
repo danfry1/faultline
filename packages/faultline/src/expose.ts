@@ -71,12 +71,23 @@ type ChecksFor<T, Check> =
   | ([NotJson<T>] extends [never]
       ?
           | ((value: unknown) => value is T)
-          | (undefined extends T ? `${NameOf<Exclude<T, undefined>>}?` : NameOf<T>)
+          | NameFor<T>
           | ([T] extends [string | number | boolean] ? OneOf<T, Check> : never)
       : never);
 
+/** A name is checked on its own, so that a wrong one is answered with the right one. */
+type CheckName<T, Name> = [NameFor<T>] extends [never]
+  ? { readonly 'no name describes this type: use a type guard or a schema': never }
+  : [Name] extends [NameFor<T>] ? unknown : { readonly 'the check for this field is': NameFor<T> };
+
+type NameFor<T> = undefined extends T ? `${NameOf<Exclude<T, undefined>>}?` : NameOf<T>;
+
 export type CheckedFields<Data, Fields> = {
-  readonly [K in keyof Fields]: K extends keyof Data ? ChecksFor<Data[K], Fields[K]> : never;
+  readonly [K in keyof Fields]: K extends keyof Data
+    ? Fields[K] extends string
+      ? CheckName<Data[K], Fields[K]>
+      : ChecksFor<Data[K], Fields[K]>
+    : { readonly 'data has no field with this name': never };
 };
 
 /**

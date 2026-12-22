@@ -51,10 +51,38 @@ export interface WildcardHandlers<T, E, A, B> {
   readonly _: (error: E) => B;
 }
 
-/** Rejects misspelled tags, which excess property checks do not cover for an inferred H. */
-type NoUnknownHandlers<H, E extends AppError> = {
-  readonly [K in Exclude<keyof H, 'ok' | '_' | TagsOf<E>>]: never;
+/**
+ * Gives handlers their parameter types without requiring any tag, so that a mistake is reported
+ * by `CheckHandlers`, which can name it.
+ */
+type SomeHandlers<T, E extends AppError> = {
+  readonly ok: (value: T) => unknown;
+  readonly _?: (error: E) => unknown;
+} & {
+  readonly [K in TagsOf<E>]?: (error: Extract<E, { _tag: K }>) => unknown;
 };
+
+/**
+ * Rejects misspelled tags, then missing ones. A misspelled tag is not reported as missing too.
+ *
+ * Before the compiler knows the parameters of the handlers, it tries H as `SomeHandlers`. That has
+ * to pass, or its message is about that attempt instead of what was written.
+ */
+type CheckHandlers<H, T, E extends AppError> = [SomeHandlers<T, E>] extends [H]
+  ? unknown
+  : [UnknownTags<H, E>] extends [never]
+    ? '_' extends RequiredKeys<H>
+      ? unknown
+      : [MissingTags<H, E>] extends [never]
+        ? unknown
+        : { readonly 'add a handler for': MissingTags<H, E> }
+    : { readonly [K in UnknownTags<H, E>]: { readonly 'not an error of this result, which has': TagsOf<E> } };
+
+type UnknownTags<H, E extends AppError> = Exclude<keyof H, 'ok' | '_' | TagsOf<E>>;
+type MissingTags<H, E extends AppError> = string extends TagsOf<E> ? '_' : Exclude<TagsOf<E>, RequiredKeys<H>>;
+
+/** An optional handler may be absent, so it does not count. */
+type RequiredKeys<H> = { [K in keyof H]-?: undefined extends H[K] ? never : K }[keyof H];
 
 // T comes from the ok members of the union and E from the err members. The other variant's type
 // argument is used only when there is no such member. Both cases are common:
@@ -63,13 +91,14 @@ type NoUnknownHandlers<H, E extends AppError> = {
 // - A variable declared `Result<T, E>` and assigned `ok(…)` is narrowed to `ResultOk<T, E>`.
 //   Its error is still E.
 /**
- * Makes passing a whole Result where an error belongs a type error. Unknown values pass.
+ * The parameter type of a function that takes an error: `Param`, unless T is a whole Result.
+ * Unknown values pass. Not an intersection with T, which the compiler would explain member by member.
  * @internal
  */
-export type NotResult<T> = 0 extends 1 & T
-  ? unknown
+export type NotResult<T, Param = T> = 0 extends 1 & T
+  ? Param
   : [Extract<T, AnyResult>] extends [never]
-    ? unknown
+    ? Param
     : { readonly 'this is a Result: pass its .error': never };
 
 /** The success type of a Result, or of a union of Results. */
@@ -125,9 +154,9 @@ export interface ResultMethods {
     this: S,
     handlers: WildcardHandlers<ResultValue<S>, ResultError<S>, A, B>,
   ): A | B;
-  match<S extends AnyResult, const H extends MatchHandlers<ResultValue<S>, ResultError<S>, unknown>>(
+  match<S extends AnyResult, const H extends SomeHandlers<ResultValue<S>, ResultError<S>>>(
     this: S,
-    handlers: H & NoUnknownHandlers<H, ResultError<S>>,
+    handlers: H & CheckHandlers<H, ResultValue<S>, ResultError<S>>,
   ): HandlerReturn<H>;
   tap<S extends AnyResult>(
     this: S,

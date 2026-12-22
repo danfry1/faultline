@@ -42,7 +42,11 @@ type Kept<E> = E extends ErrorSource ? Extract<InferErrors<E>, AppError> : never
 type Aborted<S> = [S] extends [undefined] ? never : CancelledError | TimeoutError;
 
 /** `attempt` cannot catch a rejection: an async function belongs in `attemptAsync`. */
-type NotPromise<T> = 0 extends 1 & T ? unknown : T extends PromiseLike<unknown> ? never : unknown;
+type NotPromise<T> = 0 extends 1 & T
+  ? unknown
+  : T extends PromiseLike<unknown>
+    ? { readonly 'this function is async: use attemptAsync': never }
+    : unknown;
 
 function toError(
   thrown: unknown,
