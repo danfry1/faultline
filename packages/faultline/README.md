@@ -683,6 +683,7 @@ Stacks are captured in every environment. Creating an error costs a few microsec
 npx faultline                       # the whole project, in the terminal
 npx faultline --html errors.html    # the same as a page, with a diagram per error
 npx faultline check                 # problems only; fails CI if there are errors
+npx faultline diff main             # what this branch changes
 ```
 
 ```
@@ -695,6 +696,22 @@ Booking errors.ts
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+`diff` shows what a branch changes for callers and clients, which is easy to miss in a code review:
+
+```diff
++ Booking.CardDeclined
++   code           BOOKING_CARD_DECLINED
++   status         402
++   clients see    the message, reason
++   can fail       book, createBooking
++   sent by        serve
+
+  Booking.SoldOut
+-   status         409
++   status         410
+-   clients see    seatsLeft
+```
 
 The command comes with the `faultline` package. It and the lint rules need TypeScript 7.1 or later in the project; the library works with TypeScript 5 and later.
 

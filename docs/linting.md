@@ -84,6 +84,7 @@ npm install -D @typescript/native@npm:typescript@7
 npx faultline                       # the whole project, in the terminal
 npx faultline --html errors.html    # the same as a page, with a diagram per error
 npx faultline check                 # problems only; fails CI if there are errors
+npx faultline diff main             # what this branch changes
 ```
 
 ```
@@ -96,6 +97,41 @@ Booking errors.ts
 ```
 
 It follows every error from the line that creates it, through the functions that fail with it, to the code that handles it. `sent by` lists functions that turn it into a response. `ends in` lists functions that call something failing with the error, and neither name it, send it nor pass it on: often a catch-all, sometimes a mistake. `undeclared` lists functions that let a thrown error through without saying so: wrap them in `throws`. `check` reports duplicate tags and codes, errors that nothing creates, errors without a status that are sent to clients, and boundaries that miss a case. Add `--json` to use the data yourself.
+
+### Review what a branch changes
+
+A new error is a change for everyone who calls the function, and a removed field can break a client. Neither stands out in a code review. `npx faultline diff main` lists them:
+
+```diff
++ Booking.CardDeclined
++   code           BOOKING_CARD_DECLINED
++   status         402
++   clients see    the message, reason
++   can fail       book, createBooking
++   sent by        serve
+
+  Booking.SoldOut
+-   status         409
++   status         410
+-   clients see    seatsLeft
+```
+
+It compares the files as they are now with the commit where the branch left `main`. Without a name, it compares with the last commit. `can fail` lists exported functions only. Moving or rewriting code that keeps the same errors shows `No errors changed.`
+
+Your repository is not touched: the old version is read into a temporary folder, with links to the packages and generated files you have now. If the branch updates a dependency, the old version is read with the new one.
+
+To add it to pull requests, print it in a `diff` block, which GitHub colors:
+
+```yaml
+- uses: actions/checkout@v6
+  with:
+    fetch-depth: 0 # to find where the branch started
+- run: npm ci
+- run: |
+    { echo '```diff'; npx faultline diff "origin/$GITHUB_BASE_REF"; echo '```'; } >> "$GITHUB_STEP_SUMMARY"
+```
+
+### Start in an existing project
 
 In a project that does not use faultline yet, it lists every `throw new …` by class and file, as a place to start.
 
