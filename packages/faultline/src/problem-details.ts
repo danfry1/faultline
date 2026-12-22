@@ -81,6 +81,10 @@ function isClientStatus(status: number): boolean {
   return status >= 400 && status < 500;
 }
 
+/** @internal The name of an HTTP error status. */
+export const titleOf = (status: number): string =>
+  TITLES[status] ?? (isClientStatus(status) ? 'Client Error' : 'Server Error');
+
 /** The HTTP status for an error. Anything that is not a valid 4xx or 5xx is a 500. */
 function statusOf(error: AppError): number {
   if (isCombined(error)) {
@@ -171,7 +175,7 @@ export function toProblemDetails<E>(
   return {
     ...options.extensions?.(error),
     type: typeof type === 'function' ? type(error) : type,
-    title: TITLES[status] ?? (isClientStatus(status) ? 'Client Error' : 'Server Error'),
+    title: titleOf(status),
     status,
     ...(instance !== undefined ? { instance } : {}),
     ...(visible ? toItem(error) : {}),

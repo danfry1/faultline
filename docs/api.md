@@ -1,6 +1,6 @@
 # API reference
 
-Everything is exported from `faultline`, except the [test helpers](./testing.md).
+Everything is exported from `faultline`, except the [test helpers](./testing.md) and `errorResponses`.
 
 ## Error Definition
 
@@ -71,6 +71,7 @@ Everything is exported from `faultline`, except the [test helpers](./testing.md)
 | `fromErrorResponse(response, sources)` | Read the typed error from a failed `fetch` |
 | `toProblemDetails(thrown, options?)` | Client-safe RFC 9457 response body |
 | `fromProblemDetails(body, sources)` | Check that body and restore the typed error |
+| `errorResponses(sources, options?)` | OpenAPI responses for these errors. From `faultline/openapi` |
 | `serializeError(error)` | Convert any error to a JSON-safe object, with redaction |
 | `deserializeError(data)` | Restore from serialized form |
 | `serializeResult(result)` | Serialize a `Result` |
