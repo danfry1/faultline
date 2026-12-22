@@ -141,4 +141,4 @@ const rename = (id: string, name: string) =>
 
 The definitions stay the same. `.unwrap()` throws the error for callers that still use `catch`, so you can convert one function without touching the ones above it.
 
-> A database transaction rolls back when its callback throws, not when it returns an error. Before you convert code inside one, read [Database Transactions](./transactions.md).
+> A database transaction rolls back when its callback throws, not when it returns an error. Before you convert code inside one, read [Database transactions](./transactions.md).

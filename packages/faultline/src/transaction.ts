@@ -5,11 +5,12 @@ import type { ResultErr } from './result';
 // Loose on purpose, so that un-annotated unions of ok and err are inferred as they are
 type ResultLike = { readonly _type: 'ok' } | { readonly _type: 'err' };
 
-declare const SettledResult: unique symbol;
-
-/** A Result that went through `settle`. Returned by `transaction` as the plain Result. */
+/**
+ * A Result that went through `settle`. Returned by `transaction` as the plain Result.
+ * The key is never set; it is what the compiler says is missing without `settle`.
+ */
 export interface Settled<R> {
-  readonly [SettledResult]: R;
+  readonly 'return settle(result)': R;
 }
 
 /** Applied to each member, so callbacks that settle in several places infer a union. */

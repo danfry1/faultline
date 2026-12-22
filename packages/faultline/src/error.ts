@@ -130,12 +130,8 @@ function cloneFrame(frame: ContextFrame): ContextFrame {
 }
 
 function normalizeContext(
-  context: readonly ContextFrame[] | undefined,
+  context: readonly ContextFrame[],
 ): readonly ContextFrame[] {
-  if (!context || context.length === 0) {
-    return Object.freeze([]);
-  }
-
   return Object.freeze(context.map((frame) => cloneFrame(frame)));
 }
 
@@ -267,10 +263,10 @@ class DefinedAppError<
   override name: string;
   readonly _tag: Tag;
   readonly code: Code;
-  readonly data: Data;
-  readonly status: number | undefined;
-  readonly context: readonly ContextFrame[];
-  readonly [APP_ERROR_SYMBOL] = true;
+  // On the prototype unless there is one, so that a printed error shows only what it has
+  declare readonly data: Data;
+  declare readonly status: number | undefined;
+  declare readonly context: readonly ContextFrame[];
 
   constructor(init: AppErrorInit<Tag, Code, Data>) {
     super(
@@ -281,9 +277,9 @@ class DefinedAppError<
     this.name = init.name ?? init.tag;
     this._tag = init.tag;
     this.code = init.code;
-    this.data = init.data;
-    this.status = init.status;
-    this.context = normalizeContext(init.context);
+    if (init.data !== undefined) this.data = init.data;
+    if (init.status !== undefined) this.status = init.status;
+    if (init.context?.length) this.context = normalizeContext(init.context);
     if (init.expose) {
       // Hidden, so it does not appear when an error is logged or compared
       Object.defineProperty(this, EXPOSE_SYMBOL, { value: init.expose });
@@ -323,6 +319,11 @@ class DefinedAppError<
   toJSON(): SerializedAppError<Tag, Code> {
     return serializeAppError(this);
   }
+}
+
+for (const [key, value] of [['data', undefined], ['status', undefined], ['context', Object.freeze([])], [APP_ERROR_SYMBOL, true]] as const) {
+  // Writable, as an error could not have its own otherwise
+  Object.defineProperty(DefinedAppError.prototype, key, { value, writable: true, configurable: true });
 }
 
 // V8 augmentation: non-standard members, absent on some engines

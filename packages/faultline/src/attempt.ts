@@ -42,7 +42,11 @@ type Kept<E> = E extends ErrorSource ? Extract<InferErrors<E>, AppError> : never
 type Aborted<S> = [S] extends [undefined] ? never : CancelledError | TimeoutError;
 
 /** `attempt` cannot catch a rejection: an async function belongs in `attemptAsync`. */
-type NotPromise<T> = 0 extends 1 & T ? unknown : T extends PromiseLike<unknown> ? never : unknown;
+type NotPromise<T> = 0 extends 1 & T
+  ? unknown
+  : T extends PromiseLike<unknown>
+    ? { readonly 'this function is async: use attemptAsync': never }
+    : unknown;
 
 function toError(
   thrown: unknown,
@@ -130,30 +134,36 @@ export async function attemptAsync(
 ): Promise<Result<unknown, AppError>> {
   const { signal } = options;
 
-  // Don't start work the caller has already given up on
-  if (signal?.aborted) return err(abortError(signal.reason));
-
-  let stopListening = (): void => {};
   try {
-    if (!signal) return ok(await fn(undefined));
-
-    const aborted = new Promise<never>((_, reject) => {
-      const onAbort = (): void => reject(signal.reason);
-      signal.addEventListener('abort', onAbort, { once: true });
-      stopListening = () => signal.removeEventListener('abort', onAbort);
-    });
-    // Never awaited if `fn` throws synchronously after aborting
-    aborted.catch(() => {});
-
-    return ok(await Promise.race([fn(signal), aborted]));
+    return ok(await untilAborted(signal, () => fn(signal)));
   } catch (thrown) {
     return err(causedByAbort(signal, thrown) ? abortError(signal?.reason) : toError(thrown, options));
+  }
+}
+
+/** @internal Rejects with the signal's reason when it aborts first. Does not start if it already has. */
+export async function untilAborted<T>(signal: AbortSignal | undefined, work: () => PromiseLike<T>): Promise<T> {
+  if (!signal) return await work();
+  if (signal.aborted) throw signal.reason;
+
+  let stopListening = (): void => {};
+  const aborted = new Promise<never>((_, reject) => {
+    const onAbort = (): void => reject(signal.reason);
+    signal.addEventListener('abort', onAbort, { once: true });
+    stopListening = () => signal.removeEventListener('abort', onAbort);
+  });
+  // Never awaited if `work` throws synchronously after aborting
+  aborted.catch(() => {});
+
+  try {
+    return await Promise.race([work(), aborted]);
   } finally {
     stopListening();
   }
 }
 
-function causedByAbort(signal: AbortSignal | undefined, thrown: unknown): boolean {
+/** @internal */
+export function causedByAbort(signal: AbortSignal | undefined, thrown: unknown): boolean {
   if (!signal?.aborted) return false;
   if (thrown === signal.reason) return true;
 

@@ -67,6 +67,9 @@ export type {
   AttemptOptions,
 } from './attempt';
 
+export { retry } from './retry';
+export type { RetryOptions } from './retry';
+
 export { narrowError, isErrorTag, throws } from './typed-promise';
 export type { TypedPromise } from './typed-promise';
 

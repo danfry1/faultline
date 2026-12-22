@@ -142,8 +142,8 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
       ...problems.filter((p) => p.message.startsWith(`${error.tag} `)).map((p) => h('p', { class: p.severity }, p.message)),
       h('h3', {}, 'Path through the code'),
       path ?? h('p', { class: 'muted' }, 'No function in this project creates, passes on or handles it.'),
-      ...list('Created at', error.createdAt.map((place) => h('li', {}, h('code', {}, at(place)), place.in ? ` in ${place.in}` : ''))),
-      ...list('Handled by name at', error.handledAt.map((place) => h('li', {}, h('code', {}, at(place)), place.in ? ` in ${place.in}` : ''))),
+      ...list('Created at', error.createdAt.map((place) => h('li', {}, h('code', {}, at(place)), place.in && place.in !== place.file ? ` in ${place.in}` : ''))),
+      ...list('Handled by name at', error.handledAt.map((place) => h('li', {}, h('code', {}, at(place)), place.in && place.in !== place.file ? ` in ${place.in}` : ''))),
       ...list('Mapped by', boundaries.flatMap((boundary) => boundary.mappings
         .filter(({ from, to }) => from === error.tag || to?.split(' | ').includes(error.tag))
         .map(({ from, to }) => h('li', {}, link('boundaries', boundary.name), `: ${from} → ${to ?? '?'}`)))),
@@ -188,7 +188,7 @@ function page({ errors, functions, boundaries, rawThrows, problems }: Overview):
       ids: [],
       show: () => [h('h2', {}, 'Thrown without a type'), rawThrows.length === 0
         ? h('p', { class: 'muted' }, 'None found.')
-        : h('ul', {}, ...rawThrows.map((raw) => h('li', {}, h('code', {}, at(raw)), ` ${raw.type}${raw.in ? ` in ${raw.in}` : ''}`)))],
+        : h('ul', {}, ...rawThrows.map((raw) => h('li', {}, h('code', {}, at(raw)), ` ${raw.type}${raw.in && raw.in !== raw.file ? ` in ${raw.in}` : ''}`)))],
     },
     problems: {
       ids: [],

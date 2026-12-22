@@ -28,7 +28,7 @@ async function handler(request: Request): Promise<Response> {
 - **5xx errors and unknown throws** send only a status and title.
 - **A 5xx message written for users** is sent when its definition has `expose`. `expose: {}` sends the message and code alone: `Updating: { status: 503, message: 'Back at 6pm', expose: {} }`.
 - **A forgotten status does not compile.** Passing a typed error defined without a `status` is a type error that names it. A `catch` variable is `unknown`, so there an error without a status is sent as a 500.
-- **`data`** is sent only for the fields a definition lists in `expose` (see below).
+- **`data`** is sent only for the fields a definition lists in `expose` ([see below](#handle-it-in-the-client)).
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
 - A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
 
@@ -90,7 +90,7 @@ const GET = withErrors(async (request) => Response.json(await getUser(request)))
 
 Server actions cannot send an error or a `Result` to the browser. In production, Next.js removes the message and data of an error that is thrown, and a successful `Result` arrives as an empty list. Return `toClientResult(result)`, as [the next section](#without-a-response) shows.
 
-[`npx faultline check`](./linting.md#nextjs) finds the route handlers and actions that get this wrong.
+[`npx faultline check`](./command-line.md#nextjs) finds the route handlers and actions that get this wrong.
 
 ## Handle it in the client
 
@@ -137,6 +137,15 @@ if (isErr(result)) {
 ```
 
 `fetchResult` takes the same options as `fetch` and never rejects. A lost connection, a page that is not JSON and a body that fails the `data` check are all `System.Unexpected`. Pass `signal: AbortSignal.timeout(5_000)` for a time limit, which adds `System.Timeout` to the type. If you call `fetch` yourself, read a failed response with `await fromErrorResponse(response, SignupErrors)`.
+
+To try again when the server is down or the connection is lost, look at the status, which is missing if there was no response:
+
+```ts
+const user = await retry(() => fetchResult(`/api/users/${id}`, { errors: UserErrors, data: UserSchema }), {
+  on: (error) =>
+    error._tag === 'System.Unexpected' && [undefined, 502, 503, 504].includes(error.data.status),
+});
+```
 
 `flattenErrors` lists the members of a combined error from `all()`, or the single error, so a form with one problem and a form with five take the same path.
 
@@ -196,43 +205,6 @@ A call that never reaches the server still rejects in the browser, as before.
 
 Do not use `serializeResult` for this. It includes everything about the error.
 
-## Document it with OpenAPI
-
-`errorResponses` from `faultline/openapi` describes the same responses for an OpenAPI document. They come from the definitions, so they change when an error does:
-
-```ts
-import { errorResponses } from 'faultline/openapi';
-
-const signUp = {
-  summary: 'Create an account',
-  responses: {
-    201: { description: 'Created' },
-    ...errorResponses(SignupErrors),
-  },
-};
-// 409 → 'Conflict: SIGNUP_EMAIL_TAKEN', with a schema for the body
-// 422 → 'Unprocessable Content: SIGNUP_INVALID_FIELD', …
-// 500 → 'Internal Server Error', which anything unexpected becomes
-```
-
-Pass the errors that the route can send: a group, or a list such as `[SignupErrors.EmailTaken, UserErrors]`. `npx faultline` shows them under `sent by`.
-
-- **It describes what clients get.** An error that stays hidden is only a status, without its code. Fields that are not in `expose` are not mentioned.
-- **For a handler that uses `all()`**, add `{ combined: true }` to describe several errors in one response.
-- **Checks from `expose` become schemas.** Zod 4.2, ArkType 2.1.28 and other libraries with [Standard JSON Schema](https://standardschema.dev/json-schema) describe themselves. For a type guard, the schema allows any value.
-- **OpenAPI 3.0** needs `{ version: '3.0' }` if you use such a library. Everything else is the same in both versions.
-- **`extensions` are not included**, as they are made for each response.
-
-### Keep the documentation complete
-
-`errorResponses` describes the errors you give it. When a service starts to fail in a new way, `npx faultline check` tells you which routes can now send an error that their docs leave out:
-
-```
-routes.ts:12: warning: User.Banned can be sent by POST /signup, but its API docs do not list it.
-```
-
-It works for routes in Express, Hono, Fastify and Next.js, whose docs use `errorResponses` and are either given to the route, or have the same method and path in `paths`. A status that you describe yourself counts as listed. If part of the docs cannot be read, such as a spread of generated ones, or two routes match, it says nothing.
-
-Errors of middleware for the whole app are not checked, and neither are ones that clients see as a plain 500.
+To describe these responses in an API document, see [OpenAPI](./openapi.md).
 
 [`examples/booking`](https://github.com/danfry1/faultline/tree/main/examples/booking) is a small app with a server, a database and a form that share one file of definitions.

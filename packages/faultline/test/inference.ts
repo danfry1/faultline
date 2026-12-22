@@ -4,7 +4,7 @@
  * the runtime in hardening.test.ts.
  */
 import {
-  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
+  all, defineError, defineErrors, flattenErrors, fetchResult, fromClientResult, fromErrorResponse, fromProblemDetails, retry, throws, toClientResult, toErrorResponse, transaction, type TypedPromise, toProblemDetails, type CombinedAppError, type StandardSchema, err, isErr, isOk, ok, fromUnknown,
   attempt, attemptAsync, defineBoundary, deserializeResult, gen, isErrorTag, serializeResult,
   type AppError, type Infer, type InferReceived, type Result, type UnexpectedError,
 } from '../src/index';
@@ -53,6 +53,12 @@ export type _match = [
 
 // @ts-expect-error 'T.B' is not handled
 load(1).match({ ok: () => 1, 'T.A': () => 2 });
+declare const maybeHandled: { ok: () => number; 'T.A': () => number; 'T.B'?: () => number };
+// @ts-expect-error 'T.B' may be absent
+load(1).match(maybeHandled);
+declare const maybeWildcard: { ok: () => number; _?: () => number };
+// @ts-expect-error '_' may be absent
+load(1).match(maybeWildcard);
 // @ts-expect-error 'T.Typo' is not a possible tag
 load(1).match({ ok: () => 1, 'T.A': () => 2, 'T.B': () => 3, 'T.Typo': () => 4 });
 // @ts-expect-error 'T.Typo' is not a possible tag, with handlers of different types
@@ -372,6 +378,8 @@ defineErrors('Bad', {
   FixedMessage: { status: 503, message: 'm', expose: { x: 'string' } },
   // @ts-expect-error the check is for another type
   Wrong: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'number' } },
+  // @ts-expect-error the check may be for another type
+  Unsure: { status: 400, message: (d: { id: string }) => d.id, expose: { id: 'string' as 'string' | 'number' } },
   // @ts-expect-error the client would believe any string is 'asc' | 'desc'
   Wide: { status: 400, message: (d: { sort: 'asc' | 'desc' }) => d.sort, expose: { sort: 'string' } },
   // @ts-expect-error the client would reject 'desc'
@@ -486,10 +494,45 @@ const several = async () => {
   if (!cond) return err(Errors.B({ id: '1' }));
   return ok({ n: 1 });
 };
-declare function retry<R extends Result<unknown, AppError>>(times: number, run: () => Promise<R>): Promise<R>;
-const retried = retry(3, several);
+declare function logged<R extends Result<unknown, AppError>>(name: string, run: () => Promise<R>): Promise<R>;
+const passed = logged('several', several);
 const serialized = serializeResult(await several());
 export type _wholeResult = [
-  Expect<Equal<typeof retried, ReturnType<typeof several>>>,
+  Expect<Equal<typeof passed, ReturnType<typeof several>>>,
   Expect<Equal<Extract<typeof serialized, { _type: 'ok' }>['value'], { n: number }>>,
 ];
+
+// === retry ===
+const retried = retry(several, { on: Errors.A });
+const retriedWithSignal = retry(async (signal) => {
+  const _signal: AbortSignal = signal;
+  return cond ? err(Errors.B({ id: '1' })) : ok(1);
+}, {
+  on: (error) => error.data.id === '1',
+  delay: (error, attempt) => error.data.id.length * attempt,
+  signal: AbortSignal.timeout(1),
+});
+// `delay` gets the errors that are named, so there is no tag to check
+retry(several, { on: Errors.B, delay: (error) => error.data.id.length });
+retry(several, { on: [Errors.B], delay: (error, attempt) => error.data.id.length * attempt });
+retry((): Promise<Result<number, AppError>> => Promise.reject(), { on: Errors.B, delay: (error) => error.data.id.length });
+// @ts-expect-error A has no data
+retry(several, { on: Errors, delay: (error) => error.data.id.length });
+export type _retry = [
+  Expect<Equal<Tags<typeof retried>, 'T.A' | 'T.B'>>,
+  Expect<Equal<ResultValueOf<Awaited<typeof retried>>, { n: number }>>,
+  Expect<Equal<Tags<typeof retriedWithSignal>, 'T.B' | 'System.Cancelled' | 'System.Timeout'>>,
+];
+// Part of a group, several errors, a function that is not async, and errors that are not known
+retry(several, { on: Errors });
+retry(several, { on: [Errors.A, Errors.B] });
+retry(() => (cond ? err(Errors.A()) : ok(1)), { on: Errors.A, attempts: 5, delay: 0 });
+retry((): Promise<Result<number, AppError>> => Promise.reject(), { on: Errors.A });
+// @ts-expect-error it never fails with this error
+retry(several, { on: Errors.HTTPError });
+// @ts-expect-error neither does it with the second one
+retry(several, { on: [Errors.A, Errors.HTTPError] });
+// @ts-expect-error which errors are worth another attempt has to be said
+retry(several, {});
+// @ts-expect-error a function that throws does not return a Result
+retry(async () => 1, { on: Errors.A });

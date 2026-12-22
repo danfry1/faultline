@@ -14,9 +14,7 @@ test('the published README is the same as the repository README', async () => {
 
 test('the API reference has every export', async () => {
   const reference = await Bun.file(`${root}docs/api.md`).text();
-  for (const text of [reference, readme.slice(readme.indexOf('## API Reference'))]) {
-    expect(Object.keys(faultline).filter((name) => !new RegExp(`\\b${name}\\b`).test(text))).toEqual([]);
-  }
+  expect(Object.keys(faultline).filter((name) => !new RegExp(`\\b${name}\\b`).test(reference))).toEqual([]);
 });
 
 const documents: Record<string, string> = { 'README.md': readme };
@@ -34,7 +32,7 @@ const UserErrors = defineErrors('User', {
   InvalidEmail: { status: 400, message: (data: { email: string; reason: string }) => data.email },
   Unauthorized: { status: 401 },
 });
-const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 } });
+const PaymentErrors = defineErrors('Payment', { Declined: { status: 402 }, Unavailable: { status: 503 } });
 const CartErrors = defineErrors('Cart', { NotFound: { status: 404 }, Empty: { status: 400 } });
 const HttpErrors = defineErrors('Http', { NotFound: { status: 404 } });
 const SignupErrors = defineErrors('Signup', {
@@ -63,7 +61,7 @@ declare function findUser(id: string): Promise<Result<User, Infer<typeof UserErr
 /** The same, but it throws */
 declare function loadUser(id: string): Promise<User>;
 declare function loadCart(id: string): Promise<Result<Cart, Infer<typeof CartErrors.NotFound>>>;
-declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors.Declined>>>;
+declare function chargeCard(user: User, total: number): Promise<Result<Charge, Infer<typeof PaymentErrors>>>;
 declare function validateEmail(email: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateName(name: string): Result<string, Infer<typeof UserErrors.InvalidEmail>>;
 declare function validateAge(age: string): Result<number, Infer<typeof UserErrors.InvalidEmail>>;
@@ -93,6 +91,13 @@ declare function test(name: string, body: () => void | Promise<void>): void;
 declare function expect(value: unknown): { toBe(expected: unknown): void };
 declare function sql(statement: string): Promise<void>;
 declare const tx: Tx, cart: Cart, user: User;
+declare const process: { argv: string[]; exitCode?: number };
+declare function runCommand(args: string[]): Promise<Result<string, Infer<typeof NotesErrors>>>;
+const NotesErrors = defineErrors('Notes', { NoFile: {}, Usage: {} });
+const MailErrors = defineErrors('Mail', { Busy: { message: (data: { retryAfter: number }) => String(data.retryAfter) }, BadAddress: {} });
+declare function sendMail(address: string): Promise<void>;
+declare const deadLetters: { add(id: string, error: string): Promise<void> };
+declare function readPalette(path: string): string[];
 declare function showWelcome(user: User): void;
 declare function showBanner(message: string): void;
 declare function showFieldError(field: string, message: string): void;

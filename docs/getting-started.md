@@ -9,7 +9,7 @@ npm install faultline
 npm install -D eslint-plugin-faultline  # recommended
 ```
 
-The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
+Faultline supports TypeScript 7.1 and later. The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
 
 ## Define your errors
 
@@ -58,10 +58,10 @@ try {
 
 ## Turn on the linter
 
-The rules run in [Oxlint](https://oxc.rs), and read types with TypeScript 7:
+The rules run in [Oxlint](https://oxc.rs):
 
 ```bash
-npm install -D oxlint typescript@7
+npm install -D oxlint
 ```
 
 ```js
@@ -93,11 +93,24 @@ User errors.ts
     undeclared  getUser
 ```
 
-`undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./linting.md#command-line).
+`undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./command-line.md).
+
+## When it does not compile
+
+Most messages say what to do, in the last line: `Property ''add a handler for'' is missing … 'add a handler for': "User.Banned"`. TypeScript words these itself, so they need a translation:
+
+| The compiler says | What to do |
+|---|---|
+| `Type 'Promise<…>' must have a '[Symbol.asyncIterator]()' method`, in `gen` | Add `await`: `yield* await findUser(id)` |
+| `Argument of type 'string' is not assignable to parameter of type 'AppError<…>'`, for `err('…')` | Create the error with a definition: `err(UserErrors.NotFound({ userId }))` |
+| `Property 'value' does not exist on type 'ResultErr<…>'` | Check for a failure first: `if (isErr(result)) return result;` |
+| `Argument of type 'AppError<…>' is not assignable to parameter of type 'ErrorSource'` | Pass the definition without calling it: `UserErrors.NotFound`, not `UserErrors.NotFound({ … })` |
+| `Argument of type 'E' is not assignable to parameter of type 'NotResult<…>'`, in a function of your own | Take `AppError` instead of a type parameter: `function send<T>(result: Result<T, AppError>)` |
 
 ## Where to go next
 
 - **Keep throwing.** [Throw and catch](./throw-and-catch.md) covers typed `catch` blocks, and having the linter check them.
 - **Return errors instead.** [Results](./results.md) lets the compiler track every failure.
 - **Send errors to a client.** [Server and client](./server-and-client.md) covers safe HTTP responses, and typed errors in the browser.
+- **Not building a web server?** [Tools, workers and libraries](./tools-workers-and-libraries.md) covers exit codes, queues and packages.
 - **Convert an existing codebase.** There are guides for [`try`/`catch`](./migrating-from-try-catch.md) and [neverthrow](./migrating-from-neverthrow.md).

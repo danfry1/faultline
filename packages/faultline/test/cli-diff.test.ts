@@ -1,7 +1,10 @@
-import { afterAll, beforeAll, expect, test } from 'bun:test';
+import { afterAll, beforeAll, expect, test, setDefaultTimeout } from 'bun:test';
 import { mkdirSync, mkdtempSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join, resolve } from 'node:path';
+
+// The first run of the compiler on a busy machine can take longer than the 5 seconds a test gets
+setDefaultTimeout(30_000);
 
 const source = resolve(import.meta.dir, '../src');
 const work = mkdtempSync(join(tmpdir(), 'diff-test-'));

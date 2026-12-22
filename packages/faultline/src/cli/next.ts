@@ -6,7 +6,9 @@ import { isText, nameText } from './syntax';
 
 /** What Next.js uses a file for, by its name and folder. */
 export interface NextFile {
-  readonly does: 'route handler' | 'api route' | 'page' | 'layout' | 'error page' | 'global error page';
+  readonly does: 'route handler' | 'api route' | 'page' | 'layout' | 'error page' | 'global error page' | 'metadata file' | 'proxy';
+  /** The name of the file, without its extension. */
+  readonly name: string;
   /** `/users/:id` */
   readonly path: string;
   /** Its folder, and those above it up to the one of the app, from the inside out. */
@@ -25,7 +27,21 @@ const USES: Readonly<Record<string, NextFile['does']>> = {
   template: 'layout',
   error: 'error page',
   'global-error': 'global error page',
+  sitemap: 'metadata file',
+  robots: 'metadata file',
+  manifest: 'metadata file',
+  icon: 'metadata file',
+  'apple-icon': 'metadata file',
+  'opengraph-image': 'metadata file',
+  'twitter-image': 'metadata file',
 };
+
+/** What else a page or a layout may export for Next.js to call, and what to call it. */
+export const PAGE_EXPORTS: ReadonlyMap<string, string> = new Map([
+  ['generateMetadata', 'metadata'],
+  ['generateViewport', 'viewport'],
+  ['generateStaticParams', 'static params'],
+]);
 
 export const HTTP_EXPORTS: ReadonlySet<string> = new Set(['GET', 'HEAD', 'POST', 'PUT', 'PATCH', 'DELETE', 'OPTIONS']);
 
@@ -63,17 +79,21 @@ const urlOf = (folders: readonly string[]): string =>
 export function readNextFile(fileName: string, project: string): NextFile | undefined {
   const inside = path.posix.relative(project, fileName).split('/');
   if (inside[0] === 'src') inside.shift();
-  const root = inside.shift();
   const name = inside.pop()?.replace(/\.[cm]?[jt]sx?$/, '');
+  const root = inside.shift();
   if (!name) return undefined;
+  // Next to `app`. It was called middleware before Next.js 16
+  if (root === undefined) {
+    return name === 'proxy' || name === 'middleware' ? { does: 'proxy', name, path: '/', folders: [], project } : undefined;
+  }
   if (root === 'pages' && inside[0] === 'api') {
-    return { does: 'api route', path: urlOf(name === 'index' ? inside : [...inside, name]), folders: [], project };
+    return { does: 'api route', name, path: urlOf(name === 'index' ? inside : [...inside, name]), folders: [], project };
   }
   const does = Object.hasOwn(USES, name) ? USES[name] : undefined;
   // `_folder` is private
   if (root !== 'app' || !does || inside.some((folder) => folder.startsWith('_'))) return undefined;
   const folders = [...inside.keys(), inside.length].map((length) => inside.slice(0, length).join('/')).reverse();
-  return { does, path: urlOf(inside), folders, project };
+  return { does, name, path: urlOf(inside), folders, project };
 }
 
 /** Whether a file or a function starts with `'use server'`. */
