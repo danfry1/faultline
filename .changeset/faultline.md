@@ -16,6 +16,7 @@ Errors keep their type from the code that creates them to the browser that shows
 | `isErrTag(result, tag)` | `isErr(result) && result.error._tag === tag` |
 | `combinedError(errors)` | `all(results)` |
 
+- TypeScript 7.1 or later is required.
 - `TaskResult`, `TaskContext` and `TaskRunOptions` are removed. `attemptAsync` starts at once and returns a `Promise<Result>`. `System.Cancelled` is only in its error type when a signal is passed, and `System.Timeout` is added for `AbortSignal.timeout()`.
 - The `mapAbort` option is removed. Use `.catchTag('System.Cancelled', …)` or `.mapErr(…)`.
 - Stacks are captured in production. Use `configureErrors({ captureStack: false })` to turn them off.
@@ -52,10 +53,9 @@ Errors keep their type from the code that creates them to the browser that shows
 
 **The `faultline` command**
 
-It needs TypeScript 7.1 or later in the project. The library does not.
-
 - `npx faultline` follows each error from where it is created to where it is handled or sent, including in Express, Hono, Fastify and Next.js. `--html` writes it as a page.
 - `npx faultline check` reports mistakes in CI, such as duplicate codes, incomplete boundaries, and errors that are missing from the API docs.
+- It shows errors that end in code outside of any function, such as the last lines of a tool or the callback of a queue.
 - `npx faultline explain User.NotFound` shows all about one error.
 - `npx faultline diff main` shows how a branch changes the errors.
 
@@ -64,5 +64,6 @@ It needs TypeScript 7.1 or later in the project. The library does not.
 - Redaction: `data.credentials.*` redacts everything below it instead of nothing, `**.password` redacts a key at any depth, thrown values that are not faultline errors are redacted too, and the settings are shared between the ESM and CommonJS builds.
 - Serializing does not throw on cyclic causes, invalid dates or throwing getters, and its output is limited to 100,000 values. `[Circular]` is only written for real cycles. Native cause chains and the members of an `AggregateError` are kept.
 - A deserialized tag such as `constructor` cannot select a handler in `.match()` or a boundary.
+- A printed error leaves out `status`, `data` and `context` when it has none.
 - `attemptAsync` does not start work when its signal is already aborted.
 - Factories ignore extra arguments, so they can be passed as callbacks.

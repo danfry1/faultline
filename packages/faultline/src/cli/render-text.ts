@@ -11,7 +11,7 @@ const unique = <T>(items: Iterable<T>): T[] => [...new Set(items)];
 
 /** Without the file that tells functions of the same name apart, as the place has it. */
 const showPlace = (place: Place): string =>
-  `${place.in ? `${place.in.replace(/ \([^)]*\)$/, '')} ` : ''}(${place.file}:${place.line})`;
+  `${place.in && place.in !== place.file ? `${place.in.replace(/ \([^)]*\)$/, '')} ` : ''}(${place.file}:${place.line})`;
 
 /** The functions that fail with an error, each after the ones it gets the error from. */
 export function pathOf(tag: string, functions: readonly FunctionEntry[]): FunctionEntry[] {

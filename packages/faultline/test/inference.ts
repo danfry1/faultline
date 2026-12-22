@@ -504,6 +504,12 @@ const retriedWithSignal = retry(async (signal) => {
   delay: (error, attempt) => error.data.id.length * attempt,
   signal: AbortSignal.timeout(1),
 });
+// `delay` gets the errors that are named, so there is no tag to check
+retry(several, { on: Errors.B, delay: (error) => error.data.id.length });
+retry(several, { on: [Errors.B], delay: (error, attempt) => error.data.id.length * attempt });
+retry((): Promise<Result<number, AppError>> => Promise.reject(), { on: Errors.B, delay: (error) => error.data.id.length });
+// @ts-expect-error A has no data
+retry(several, { on: Errors, delay: (error) => error.data.id.length });
 export type _retry = [
   Expect<Equal<Tags<typeof retried>, 'T.A' | 'T.B'>>,
   Expect<Equal<ResultValueOf<Awaited<typeof retried>>, { n: number }>>,

@@ -9,7 +9,7 @@ npm install faultline
 npm install -D eslint-plugin-faultline  # recommended
 ```
 
-The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
+Faultline supports TypeScript 7.1 and later. The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
 
 ## Define your errors
 
@@ -58,10 +58,10 @@ try {
 
 ## Turn on the linter
 
-The rules run in [Oxlint](https://oxc.rs), and read types with TypeScript 7:
+The rules run in [Oxlint](https://oxc.rs):
 
 ```bash
-npm install -D oxlint typescript@7
+npm install -D oxlint
 ```
 
 ```js
@@ -100,4 +100,5 @@ User errors.ts
 - **Keep throwing.** [Throw and catch](./throw-and-catch.md) covers typed `catch` blocks, and having the linter check them.
 - **Return errors instead.** [Results](./results.md) lets the compiler track every failure.
 - **Send errors to a client.** [Server and client](./server-and-client.md) covers safe HTTP responses, and typed errors in the browser.
+- **Not building a web server?** [Tools, workers and libraries](./tools-workers-and-libraries.md) covers exit codes, queues and packages.
 - **Convert an existing codebase.** There are guides for [`try`/`catch`](./migrating-from-try-catch.md) and [neverthrow](./migrating-from-neverthrow.md).
