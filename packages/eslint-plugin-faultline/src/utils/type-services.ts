@@ -5,6 +5,8 @@ import { ask, openInProject } from './project';
 
 export interface TypeServices {
   readonly checker: Checker;
+  /** The file being linted. */
+  readonly file: SourceFile;
   /** Answers questions together, which is much faster than one by one. */
   readonly ask: typeof ask;
   /** The TypeScript node for a function, a call, or another expression. */
@@ -28,7 +30,7 @@ export function getTypeServices(
 
   // Every rule asks for the same file in turn
   if (latest?.file !== file || latest.services.checker !== checker) {
-    latest = { file, services: { checker, ask, toTs: createNodeFinder(file) } };
+    latest = { file, services: { checker, file, ask, toTs: createNodeFinder(file) } };
   }
   return latest.services;
 }

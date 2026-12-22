@@ -5,6 +5,7 @@ import type { Question } from '../utils/type-analysis';
 import { analyzeCatch, rejectionHandlerOf, walkNode } from '../utils/catch-clause';
 import type { Handler } from '../utils/catch-clause';
 import { callbackExit, declaredRejections, promiseList, rejectingParts } from '../utils/rejections';
+import { addToSources, rethrow } from '../utils/suggestions';
 import { createRule } from '../utils/create-rule';
 import { getTypeServices } from '../utils/type-services';
 
@@ -28,12 +29,17 @@ export const uncoveredCatch = createRule({
         'This catch handles errors from {{functionNames}} which can throw [{{tags}}] but does not use narrowError() or isErrorTag() for typed handling.',
       droppedError:
         'This catch does not handle [{{tags}}] from {{functionNames}}. Handle it, rethrow it, or pass the error on.',
+      addToNarrowed: 'Add {{errors}} to narrowError()',
+      keepForThese: 'Keep this for {{errors}}, and rethrow anything else',
+      rethrowThese: 'Rethrow {{errors}}',
     },
+    hasSuggestions: true,
     schema: [],
   },
   create(context) {
-    const services = getTypeServices(context);
-    if (!services) return {};
+    const opened = getTypeServices(context);
+    if (!opened) return {};
+    const services = opened;
     const { checker, toTs, ask } = services;
 
     /** What to call a function in a message: `this.repo.find`, or only `find` when it is a long expression. */
@@ -156,7 +162,7 @@ export const uncoveredCatch = createRule({
       const { testedTags, passedOn, rethrows, wraps, delegated } = analyzeCatch(
         handler,
         context.sourceCode.visitorKeys,
-        { checker, toTs, ask },
+        services,
       );
 
       walkNode(context.sourceCode.visitorKeys, catchBody, (astNode) => {
@@ -215,6 +221,7 @@ export const uncoveredCatch = createRule({
                 missingTags: uniqueMissing.join(', '),
                 details,
               },
+              suggest: addToSources(context.sourceCode, services, call.arguments[1], uniqueMissing, 'addToNarrowed'),
             });
           }
         }
@@ -228,6 +235,7 @@ export const uncoveredCatch = createRule({
               tags: dropped.map((t) => t.tag).join(', '),
               functionNames: [...new Set(dropped.map((t) => t.functionName))].join(', '),
             },
+            suggest: rethrow(context.sourceCode, services, handler, dropped.map((t) => t.tag), 'these', 'rethrowThese'),
           });
         }
       } else if (!hasTypedHandling && !rethrows && !wraps && !delegated) {
@@ -241,6 +249,10 @@ export const uncoveredCatch = createRule({
             functionNames: functionNames.join(', '),
             tags: uniqueTags.join(', '),
           },
+          suggest: [
+            ...rethrow(context.sourceCode, services, handler, uniqueTags, 'others', 'keepForThese'),
+            ...rethrow(context.sourceCode, services, handler, uniqueTags, 'these', 'rethrowThese'),
+          ],
         });
       }
     }
