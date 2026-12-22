@@ -161,11 +161,11 @@ Express 4 does not catch what an `async` route throws, so wrap those routes or c
 
 ### Next.js
 
-Route handlers, pages, layouts and server actions are shown by what they are: `GET /api/users/:id`, `page /users`, `signUp action`. Errors of pages, and of the server components in them, are followed to the nearest `error.tsx`.
+Route handlers, pages, layouts and server actions are shown by what they are: `GET /api/users/:id`, `page /users`, `signUp action`. Errors of pages, of the server components in them, and of `generateMetadata` and `generateViewport` are followed to the nearest `error.tsx`. Those of `proxy.ts`, `generateStaticParams` and files such as `sitemap.ts` end there, as Next.js has nothing that handles them.
 
 `check` reports what does not reach the browser as you would expect:
 
-- a route handler that throws an error with a 4xx status, as Next.js answers with a 500
+- a route handler or `proxy.ts` that throws an error with a 4xx status, as Next.js answers with a 500
 - a server action that throws one, as Next.js hides what it says
 - a server action that returns a `Result`, which is an error, as the browser never gets the value
 

@@ -7,3 +7,5 @@ async function save() {
   await getUser('1');
 }
 export default function OrderPage() { return <form action={save}><Card id="1" /></form>; }
+export async function generateMetadata() { return { title: (await getUser('1')).id }; }
+export async function generateStaticParams() { return [{ path: [(await getUser('1')).id] }]; }

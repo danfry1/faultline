@@ -3,7 +3,7 @@ import type * as TS from '@typescript/native/ast';
 import type { Checker, Type } from '@typescript/native/sync';
 import { covers, nodeId, objectsIn, type OperationDocs, pathShape, readDocs, readPathItem } from './api-docs';
 import { ts } from './compiler';
-import { exportsOf, HTTP_EXPORTS, isUseServer, nextProjects, readNextFile } from './next';
+import { exportsOf, HTTP_EXPORTS, isUseServer, nextProjects, PAGE_EXPORTS, readNextFile } from './next';
 import { openProject } from './project';
 import { type AppCall, type Framework, joinPaths, readAppCall } from './routes';
 import { isFunctionLiteral, isText, nameOf, nameText, property, unwrap } from './syntax';
@@ -744,7 +744,7 @@ export function analyzeProject(directory: string): Overview {
   /** Finds the routes, pages and actions of Next.js, which it calls by the names of files and exports. */
   function addNextFiles(): void {
     const errorPages = new Map<string, string>();
-    const pages: { id: string; does: 'page' | 'layout'; project: string; folders: readonly string[] }[] = [];
+    const pages: { id: string; does: 'page' | 'layout'; isExtra: boolean; project: string; folders: readonly string[] }[] = [];
     for (const { file, checker } of files) {
       const project = nextProject(file.fileName);
       if (!project) continue;
@@ -756,22 +756,36 @@ export function analyzeProject(directory: string): Overview {
         }
       }
       const found = readNextFile(file.fileName, project);
-      for (const { name, node } of found ? exported : []) {
-        if (!found) continue;
-        if (found.does === 'route handler' ? !HTTP_EXPORTS.has(name) : name !== 'default') continue;
-        const isApi = found.does === 'route handler' || found.does === 'api route';
-        const method = found.does === 'route handler' ? name : 'ALL';
-        const id = exportedFunction(node, isApi ? `${method} ${found.path}` : `${found.does} ${found.path}`, checker);
-        if (!id) continue;
-        if (isApi) {
+      if (!found) continue;
+      const { does, folders } = found;
+      for (const { name, node } of exported) {
+        if (does === 'route handler' ? HTTP_EXPORTS.has(name) : does === 'api route' && name === 'default') {
+          const method = does === 'route handler' ? name : 'ALL';
+          const id = exportedFunction(node, `${method} ${found.path}`, checker);
+          if (!id) continue;
           unanswered.set(id, 'route handler');
           routes.set(id, []);
           endpoints.push({ method, path: found.path, ids: [id], docs: [] });
-        } else if (found.does === 'page' || found.does === 'layout') {
+        } else if (does === 'proxy' && (name === 'default' || name === found.name)) {
+          const id = exportedFunction(node, found.name, checker);
+          if (!id) continue;
+          unanswered.set(id, 'route handler');
           routes.set(id, []);
-          pages.push({ id, does: found.does, project, folders: found.folders });
-        } else {
-          errorPages.set(`${project}:${found.does === 'error page' ? found.folders[0] : '*'}`, id);
+        } else if (does === 'page' || does === 'layout') {
+          const extra = PAGE_EXPORTS.get(name);
+          if (!extra && name !== 'default') continue;
+          const isBuild = name === 'generateStaticParams';
+          const id = exportedFunction(node, [isBuild ? '' : does, extra, found.path].filter(Boolean).join(' '), checker);
+          if (!id) continue;
+          routes.set(id, []);
+          // An error in static params makes the build fail
+          if (!isBuild) pages.push({ id, does, isExtra: extra !== undefined, project, folders });
+        } else if (does === 'metadata file' && name === 'default') {
+          const id = exportedFunction(node, `${found.name} ${found.path}`, checker);
+          if (id) routes.set(id, []);
+        } else if ((does === 'error page' || does === 'global error page') && name === 'default') {
+          const id = exportedFunction(node, `${does} ${found.path}`, checker);
+          if (id) errorPages.set(`${project}:${does === 'error page' ? folders[0] : '*'}`, id);
         }
       }
     }
@@ -784,11 +798,13 @@ export function analyzeProject(directory: string): Overview {
       entry.name += ' action';
       addAction(id);
     }
-    for (const { id, does, project, folders } of pages) {
-      // The error page of a folder is inside its layout
-      const around = [...(does === 'layout' ? folders.slice(1) : folders), '*'];
-      const handler = around.flatMap((folder) => errorPages.get(`${project}:${folder}`) ?? [])[0];
-      if (handler) functions.get(handler)?.receives.add(id);
+    const nearest = (project: string, folders: readonly string[]): string | undefined =>
+      [...folders, '*'].flatMap((folder) => errorPages.get(`${project}:${folder}`) ?? [])[0];
+    for (const { id, does, isExtra, project, folders } of pages) {
+      // The error page of a folder is inside its layout. The metadata of a layout is read for each page in it
+      const below = pages.filter((page) => page.does === 'page' && page.project === project && page.folders.includes(folders[0] ?? ''));
+      const found = does === 'page' ? [folders] : !isExtra ? [folders.slice(1)] : below.map((page) => page.folders);
+      for (const around of found) functions.get(nearest(project, around) ?? '')?.receives.add(id);
     }
   }
 
