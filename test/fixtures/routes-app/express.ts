@@ -32,6 +32,14 @@ users.route('/:id').get(asyncHandler(async (req, res) => { res.json(await getUse
 app.use('/users', users);
 app.use('/admin', async (req, _res, next) => { await getUser(req.params.id!); next(); });
 
+class Accounts {
+  async show(req: Req, res: Res) { res.json(await getUser(req.params.id!)); }
+}
+const accounts = new Accounts();
+const listAccounts = asyncHandler(async (_req, res) => { res.json(await getUser('1')); });
+app.get('/accounts', listAccounts);
+app.get('/accounts/:id', accounts.show.bind(accounts));
+
 const logErrors: ErrorRequestHandler = (error, _req, _res, next) => { console.error(error); next(error); };
 app.use(logErrors);
 app.use((error: unknown, req: Req, res: Res, next: Next) => {

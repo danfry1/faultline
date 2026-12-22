@@ -134,9 +134,9 @@ describe('faultline', () => {
 
     // Only what leaves the route, by a throw or by `next`. `logErrors` passes it on
     expect(callers('app error handler')).toEqual([
-      'GET /plain/:id', 'GET /next/:id', 'GET /then/:id', 'GET /made', 'GET /handled/:id', 'showUser', 'GET /users/:id', 'middleware /admin',
+      'GET /plain/:id', 'GET /next/:id', 'GET /then/:id', 'GET /made', 'GET /handled/:id', 'showUser', 'GET /users/:id', 'middleware /admin', 'listAccounts', 'Accounts.show',
     ]);
-    expect(callers('api error handler')).toEqual(['GET /posts/:id', 'GET|HEAD /me']);
+    expect(callers('api error handler')).toEqual(['GET /posts/:id', 'GET|HEAD /me', 'session', 'GET /v2/users/:id']);
     // The nearest handler gets it
     expect(callers('orders error handler')).toEqual(['POST /orders']);
     expect(callers('server error handler')).toEqual(['GET /teams/:id', 'PUT /teams', 'GET /v2/teams']);

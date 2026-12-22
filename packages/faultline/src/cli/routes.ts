@@ -7,14 +7,14 @@ import { isFunctionLiteral, isText, property, unwrap } from './syntax';
 export type Framework = 'express' | 'hono' | 'fastify';
 
 const ROUTE_METHODS = new Set(['get', 'post', 'put', 'patch', 'delete', 'options', 'head', 'all', 'on', 'use', 'route']);
-const CANDIDATES = new Set([...ROUTE_METHODS, 'register', 'onError', 'setErrorHandler']);
+const CANDIDATES = new Set([...ROUTE_METHODS, 'register', 'basePath', 'onError', 'setErrorHandler']);
 
 /** A call on an app or a router, before it is known what its arguments are. */
 export interface AppCall {
   readonly framework: Framework;
   /** The app or router it is called on. */
   readonly app: TS.Expression;
-  readonly does: 'route' | 'middleware' | 'mount' | 'handle errors';
+  readonly does: 'route' | 'middleware' | 'mount' | 'base path' | 'handle errors';
   /** `GET`, for a route. */
   readonly method?: string;
   readonly path?: string;
@@ -72,6 +72,8 @@ export function readAppCall(call: TS.CallExpression, checker: Checker): AppCall 
   const isMountable = (node: TS.Expression | undefined): node is TS.Expression => !!node && frameworkOf(node, checker) === framework;
 
   if (name === 'onError' || name === 'setErrorHandler') return { framework, app, does: 'handle errors', given: [first] };
+  // Hono makes another app of it: `const v1 = app.basePath('/v1')`
+  if (name === 'basePath') return framework === 'hono' ? { framework, app, does: 'base path', path: pathText(first), given: [call] } : undefined;
   if (name === 'register') {
     const prefix = property(second, 'prefix');
     return framework === 'fastify' ? { framework, app, does: 'mount', path: pathText(prefix), given: [first] } : undefined;

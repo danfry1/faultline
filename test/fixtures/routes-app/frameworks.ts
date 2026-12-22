@@ -5,6 +5,7 @@ export interface Res { headersSent: boolean; json(body: unknown): void; status(c
 export type Next = (error?: unknown) => void;
 export type RequestHandler = (req: Req, res: Res, next: Next) => unknown;
 export type ErrorRequestHandler = (error: any, req: Req, res: Res, next: Next) => unknown;
+export declare const createMiddleware: (handler: HonoHandler) => HonoHandler;
 interface Route { get(...handlers: RequestHandler[]): Route; post(...handlers: RequestHandler[]): Route }
 export interface Router extends RequestHandler {
   param(name: string, handler: RequestHandler): this;
@@ -26,6 +27,7 @@ export declare class Hono {
   use(...handlers: HonoHandler[]): this;
   use(path: string, ...handlers: HonoHandler[]): this;
   route(path: string, app: Hono): this;
+  basePath(path: string): Hono;
   onError(handler: (error: Error, c: Context) => Response | Promise<Response>): this;
 }
 

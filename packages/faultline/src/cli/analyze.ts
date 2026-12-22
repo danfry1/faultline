@@ -243,8 +243,9 @@ function handlerRethrows(handler: TS.Expression | undefined): boolean {
 /**
  * Whether a failure of this node goes on to the caller of the function `around` it.
  * A promise has to be awaited or returned for that, but a `throw` does not.
+ * The wrapper of a route, as in `const show = asyncHandler(async …)`, leaves its errors to the framework.
  */
-function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string, isThrown = false): boolean {
+function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string, isRoute: boolean, isThrown = false): boolean {
   let used = isThrown;
   // Once it is thrown, only a \`try\` stops it. Before that, it is a promise that others may deal with
   let thrown = isThrown;
@@ -268,7 +269,8 @@ function escapes(call: TS.Node, around: string, idOf: (node: TS.Node) => string,
         if (handler && ts.isIdentifier(handler) && handler.text === 'next') return true;
         if ((name === 'catch' || handler) && !handlerRethrows(handler)) return false;
       }
-      if (parent.expression !== node && !PASSES_ON.has(name ?? '')) return false;
+      const isWrapper = isRoute && idOf(parent.parent) === around;
+      if (parent.expression !== node && !isWrapper && !PASSES_ON.has(name ?? '')) return false;
     }
   }
   return used;
@@ -505,12 +507,12 @@ export function analyzeProject(directory: string): Overview {
         rawThrows.push({ type: thrown.expression.getText(), ...placeOf(node) });
       }
       const around = functionAround(node);
-      if (thrown && around && escapes(node, around, idOf, true)) {
+      if (thrown && around && escapes(node, around, idOf, routes.has(around), true)) {
         for (const tag of errorTags(checker, checker.getTypeAtLocation(thrown))) functions.get(around)?.passed.add(tag);
       }
     } else if (isReference(node) && isAwaitedOrReturned(node)) {
       const around = functionAround(node);
-      const tags = around && escapes(node, around, idOf) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
+      const tags = around && escapes(node, around, idOf, routes.has(around)) ? rejectionTags(checker, checker.getTypeAtLocation(node)) : [];
       for (const tag of tags) functions.get(around ?? '')?.passed.add(tag);
       return undefined;
     } else if (isText(node) && !ts.isLiteralTypeNode(node.parent)) {
@@ -531,6 +533,11 @@ export function analyzeProject(directory: string): Overview {
       const declaration = symbol?.declarations[0]?.resolve();
       return declaration && idOf(declaration);
     }
+    return declarationAround(node);
+  }
+
+  /** The variable, property or default export that is given the value of this expression. */
+  function declarationAround(node: TS.Node): string | undefined {
     for (let current: TS.Node | undefined = node.parent; current; current = current.parent) {
       if (ts.isVariableDeclaration(current) || ts.isPropertyDeclaration(current) || ts.isExportAssignment(current)) return idOf(current);
       if (ts.isStatement(current)) return undefined;
@@ -547,6 +554,10 @@ export function analyzeProject(directory: string): Overview {
       return id ? [{ id }] : [];
     }
     if (!ts.isCallExpression(node)) return [];
+    // `controller.show.bind(controller)`
+    if (ts.isPropertyAccessExpression(node.expression) && node.expression.name.text === 'bind') {
+      return functionsIn(node.expression.expression, checker);
+    }
     const inside = node.arguments.flatMap((given) => functionsIn(given, checker));
     if (inside.length > 0) return inside;
     // `app.use(errorHandler())`
@@ -558,6 +569,15 @@ export function analyzeProject(directory: string): Overview {
   function addRoutes(): void {
     /** The app that a router is part of, and the path it has there. */
     const mounts = new Map<string, { parent: string | undefined; path?: string }>();
+    /** The path that an app puts before its own routes. */
+    const bases = new Map<string, string>();
+    for (const { call: { does, app, path, given: [made] }, checker } of appCalls) {
+      const id = does === 'base path' && made ? declarationAround(made) : undefined;
+      if (!id || path === undefined) continue;
+      bases.set(id, path);
+      const parent = appId(app, checker);
+      if (parent !== undefined && parent !== id) mounts.set(id, { parent });
+    }
     for (const { call: { framework, does, app, path, given }, checker } of appCalls) {
       if (does !== 'mount') continue;
       for (const child of given) {
@@ -569,11 +589,13 @@ export function analyzeProject(directory: string): Overview {
     }
     const prefixOf = (app: string | undefined, seen: readonly string[] = []): string => {
       const mount = app !== undefined && !seen.includes(app) ? mounts.get(app) : undefined;
-      return mount && app !== undefined ? joinPaths(prefixOf(mount.parent, [...seen, app]), mount.path) : '';
+      const base = app === undefined ? undefined : bases.get(app);
+      if (app === undefined || (!mount && base === undefined)) return '';
+      return joinPaths(mount && prefixOf(mount.parent, [...seen, app]), mount?.path, base);
     };
 
     for (const { call: { framework, app: target, does, method, path, given }, checker } of appCalls) {
-      if (does === 'mount') continue;
+      if (does === 'mount' || does === 'base path') continue;
       const app = appId(target, checker);
       const found = given.flatMap((argument) => functionsIn(argument, checker));
       for (const [index, { node, id }] of found.entries()) {
@@ -643,7 +665,7 @@ export function analyzeProject(directory: string): Overview {
     const caller = around && around !== id ? functions.get(around) : undefined;
     if (!id || !around || !caller) return;
     caller.callees.add(id);
-    if (escapes(call, around, idOf, target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
+    if (escapes(call, around, idOf, routes.has(around), target === call.expression && !functions.get(id)?.isAsync)) caller.unguarded.add(id);
   }
 
   function visitCreations(node: TS.Node, checker: Checker): void {
