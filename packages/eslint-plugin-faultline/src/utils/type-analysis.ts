@@ -122,42 +122,75 @@ export function* sourceTags(checker: Checker, node: Node): Question<string[]> {
   return tags;
 }
 
-/** Whether a value of this type is a Result, or a list of them. */
-export const containsResult: Ask<boolean> = remembered<boolean>(function* (checker, type): Question<boolean> {
-  if (!canHaveMembers(type)) return false;
-  if (type.isUnionType()) {
-    for (const member of yield* type.getTypes.gen()) if (yield* containsResult(checker, member)) return true;
-    return false;
-  }
+/** How many types to look at for one question. `Window` leads to thousands, and a generic type can lead to new ones forever. */
+const MAX_TYPES = 200;
 
-  // What `Promise.all` resolves to
-  if (type.isTypeReference() && (yield* isList(checker, type))) {
-    for (const element of yield* checker.getTypeArguments.gen(type)) {
-      if (yield* containsResult(checker, element)) return true;
+/** The types in a union and in lists, such as `A` and `B` in `A | B[]`. A type like `Json` is a list of itself. */
+const partsOf = remembered<readonly Type[]>(function* (checker, type) {
+  const parts = new Set<Type>();
+  const lists = new Set<Type>();
+  const waiting = [type];
+  // More are added on the way
+  for (const next of waiting) {
+    for (const member of yield* membersOf(next)) {
+      if (!member.isTypeReference() || !(yield* isList(checker, member))) parts.add(member);
+      else if (!lists.has(member) && lists.size < MAX_TYPES) {
+        lists.add(member);
+        waiting.push(...(yield* checker.getTypeArguments.gen(member)));
+      }
     }
-    return false;
   }
+  return [...parts];
+});
 
-  const discriminant = yield* type.getProperty.gen('_type');
-  if (!discriminant || !(yield* type.getProperty.gen('unwrapOr'))) return false;
-  const value = yield* checker.getTypeOfSymbol.gen(discriminant);
-  return value.isStringLiteralType() && (value.value === 'ok' || value.value === 'err');
+/** Whether a value of this type is a Result, or a list of them, such as what `Promise.all` resolves to. */
+export const containsResult = remembered<boolean>(function* (checker, type) {
+  for (const part of yield* partsOf(checker, type)) {
+    const discriminant = yield* part.getProperty.gen('_type');
+    if (!discriminant || !(yield* part.getProperty.gen('unwrapOr'))) continue;
+    const value = yield* checker.getTypeOfSymbol.gen(discriminant);
+    if (value.isStringLiteralType() && (value.value === 'ok' || value.value === 'err')) return true;
+  }
+  return false;
 });
 
 /** Whether a value of this type is an error, a Result that may have one, or a list of either. */
-export const errorCarrier: Ask<'error' | 'result' | undefined> = remembered(function* (checker, type): Question<'error' | 'result' | undefined> {
-  for (const member of yield* membersOf(type)) {
-    if (member.isTypeReference() && (yield* isList(checker, member))) {
-      for (const element of yield* checker.getTypeArguments.gen(member)) {
-        const carrier = yield* errorCarrier(checker, element);
-        if (carrier) return carrier;
-      }
-      continue;
-    }
-    if ((yield* member.getProperty.gen('withContext')) === undefined) continue;
-    if (yield* member.getProperty.gen('_tag')) return 'error';
-    const discriminant = yield* member.getProperty.gen('_type');
+export const errorCarrier = remembered<'error' | 'result' | undefined>(function* (checker, type) {
+  for (const part of yield* partsOf(checker, type)) {
+    if ((yield* part.getProperty.gen('withContext')) === undefined) continue;
+    if (yield* part.getProperty.gen('_tag')) return 'error';
+    const discriminant = yield* part.getProperty.gen('_type');
     if (discriminant && (yield* literalValues(checker, yield* checker.getTypeOfSymbol.gen(discriminant))).includes('err')) return 'result';
+  }
+  return undefined;
+});
+
+export interface Carrier {
+  readonly kind: 'error' | 'result';
+  /** The names of the properties that lead to it, which is empty for the value itself. */
+  readonly path: readonly string[];
+}
+
+/** The error, or the Result that may have one, that is written when a value of this type is turned into JSON. */
+export const carrierIn = remembered<Carrier | undefined>(function* (checker, type) {
+  const seen = new Set<Type>();
+  const waiting: { readonly type: Type; readonly path: readonly string[] }[] = [{ type, path: [] }];
+  // More are added on the way, so the shortest path is found first
+  for (const { type: next, path } of waiting) {
+    const kind = yield* errorCarrier(checker, next);
+    if (kind) return { kind, path };
+    for (const part of yield* partsOf(checker, next)) {
+      if (seen.has(part) || seen.size === MAX_TYPES) continue;
+      seen.add(part);
+      // A class such as Date decides itself what is written
+      if (yield* part.getProperty.gen('toJSON')) continue;
+      for (const property of yield* part.getProperties.gen()) {
+        // JSON has no methods and no symbols
+        if ((property.flags & ts.SymbolFlags.Method) !== 0 || property.name.startsWith('__@')) continue;
+        const propertyType = yield* checker.getTypeOfSymbol.gen(property);
+        if (canHaveMembers(propertyType)) waiting.push({ type: propertyType, path: [...path, property.name] });
+      }
+    }
   }
   return undefined;
 });

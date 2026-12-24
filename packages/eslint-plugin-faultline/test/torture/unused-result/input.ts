@@ -38,3 +38,14 @@ export async function handled() {
   }).tapError((e) => console.error(e));
   return kept;
 }
+
+type Json = string | number | null | Json[] | { [key: string]: Json };
+type Results = Result<void, Infer<typeof E.Bad>> | Results[];
+declare function parse(): Json;
+declare function saveTree(): Results;
+
+export async function recursiveTypes() {
+  parse();
+  await Promise.all([parse()]);
+  saveTree();
+}
