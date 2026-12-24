@@ -4,11 +4,11 @@ The lint rules report what TypeScript cannot, such as errors that are thrown and
 
 ## Presets
 
-| Preset | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
-|---|---|---|---|---|---|
-| `recommended` | error | error | warn | warn, for `attempt` only | off |
-| `strict` | error | error | warn | warn | error |
-| `all` | error | error | error, for every `throw` | error | error |
+| Preset | `no-leaked-error` | `no-unused-result` | `uncovered-switch` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
+|---|---|---|---|---|---|---|
+| `recommended` | error | error | error | warn | warn, for `attempt` only | off |
+| `strict` | error | error | error | warn | warn | error |
+| `all` | error | error | error | error, for every `throw` | error | error |
 
 Start with `recommended`. Move to `strict` once your most-used functions are declared with [`throws`](./throw-and-catch.md#declare-what-a-function-throws). Choose `all` only if the codebase returns [Results](./results.md) everywhere.
 
@@ -31,6 +31,20 @@ chargeCard(user, cart.total); // reported: if the card is declined, nobody finds
 ```
 
 Handle the result, return it, or write `void chargeCard(…)` to discard it on purpose.
+
+### uncovered-switch
+
+```ts
+const result = await chargeCard(user, cart.total);
+if (isErr(result)) {
+  switch (result.error._tag) { // reported: nothing happens for Payment.Unavailable
+    case 'Payment.Declined':
+      alert('Try another card');
+  }
+}
+```
+
+TypeScript only reports a missing case when the function has to return a value. Add the case or a `default`, or deal with the other errors after the switch, for example with `return result`. `result.match({ … })` needs no rule, because it does not compile without every case.
 
 ### no-raw-throw
 

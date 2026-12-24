@@ -45,7 +45,8 @@ function* membersOf(type: Type): Question<readonly Type[]> {
   return members.filter(canHaveMembers);
 }
 
-function* literalValues(checker: Checker, type: Type): Question<string[]> {
+/** The strings that a value of this type can be, if it is limited to some. */
+export function* literalValues(checker: Checker, type: Type): Question<string[]> {
   const members = type.isUnionType() ? yield* type.getTypes.gen() : [type];
   return members.flatMap((member) => (member.isStringLiteralType() ? [member.value] : []));
 }

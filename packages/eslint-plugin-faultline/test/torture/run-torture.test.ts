@@ -33,6 +33,7 @@ const RULES = {
   'faultline/no-unused-result': 'error',
   'faultline/throw-type-mismatch': 'error',
   'faultline/uncovered-catch': 'error',
+  'faultline/uncovered-switch': 'error',
 } as const;
 
 /** The start of each message, which tells apart the messages of one rule. */

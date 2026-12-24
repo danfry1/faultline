@@ -10,6 +10,10 @@ The rule follows object and array literals, but not variables: `const body = { e
 
 Only statements are checked. A Result returned from a callback whose return value is ignored, such as `orders.forEach((order) => save(order))`, or assigned to a variable that is never read, is not reported.
 
+## `uncovered-switch`
+
+Only `switch (error._tag)` is checked, not a chain of `if`, `switch (error.code)`, or a tag that was stored in a variable first. An error whose tag can be anything, such as a plain `AppError`, is not reported. Any use of the error after the switch counts as handling the others, even logging it.
+
 ## `uncovered-catch`
 
 ### Design constraint: requires declared error return types
