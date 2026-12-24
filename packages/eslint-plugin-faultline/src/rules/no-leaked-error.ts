@@ -1,8 +1,8 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import { createRule } from '../utils/create-rule';
 import { nameOf } from '../utils/rejections';
-import { canHaveMembers, errorCarrier } from '../utils/type-analysis';
-import type { Question } from '../utils/type-analysis';
+import { canHaveMembers, carrierIn } from '../utils/type-analysis';
+import type { Carrier, Question } from '../utils/type-analysis';
 import { getTypeServices } from '../utils/type-services';
 
 const isStringify = ({ callee }: TSESTree.CallExpression): boolean =>
@@ -49,6 +49,10 @@ export const noLeakedError = createRule({
         'This sends the error to the client with its data, context and causes. Send toErrorResponse(error) or toProblemDetails(error) instead.',
       leakedResult:
         'This sends the Result to the client, and an error in it with its data, context and causes. Return toResponse(result), or send its value.',
+      leakedErrorIn:
+        'This sends the error in `{{path}}` to the client with its data, context and causes. Send toErrorResponse(error) instead, or toProblemDetails(error) in its place.',
+      leakedResultIn:
+        'This sends the Result in `{{path}}` to the client, and an error in it with its data, context and causes. Send its value, or toClientResult(result) in its place.',
     },
     schema: [],
   },
@@ -58,9 +62,9 @@ export const noLeakedError = createRule({
     const { checker, toTs, ask } = services;
     const sent: { readonly value: TSESTree.Node; readonly by?: TSESTree.Node }[] = [];
 
-    function* carried({ value, by }: (typeof sent)[number]): Question<'error' | 'result' | undefined> {
+    function* carried({ value, by }: (typeof sent)[number]): Question<Carrier | undefined> {
       const type = yield* checker.getTypeAtLocation.gen(toTs(value));
-      const carrier = canHaveMembers(type) ? yield* errorCarrier(checker, type) : undefined;
+      const carrier = canHaveMembers(type) ? yield* carrierIn(checker, type) : undefined;
       if (!carrier || !by) return carrier;
       // A queue has `send` too, but only a response has headers
       const target = yield* checker.getTypeAtLocation.gen(toTs(by));
@@ -88,7 +92,11 @@ export const noLeakedError = createRule({
       'Program:exit'() {
         const answers = ask(sent.map(carried));
         sent.forEach(({ value }, i) => {
-          if (answers[i]) context.report({ node: value, messageId: answers[i] === 'error' ? 'leakedError' : 'leakedResult' });
+          const carrier = answers[i];
+          if (!carrier) return;
+          const messageId = carrier.kind === 'error' ? 'leakedError' : 'leakedResult';
+          if (carrier.path.length === 0) context.report({ node: value, messageId });
+          else context.report({ node: value, messageId: `${messageId}In`, data: { path: carrier.path.join('.') } });
         });
       },
     };
