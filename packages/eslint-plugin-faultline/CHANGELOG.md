@@ -1,5 +1,11 @@
 # eslint-plugin-faultline
 
+## 0.4.0
+
+### Minor Changes
+
+- c5a3afa: - The new rule `uncovered-switch` reports a `switch (error._tag)` that has no case for some of the errors and no `default`, so that nothing happens when they occur. Every preset turns it on as an error.
+
 ## 0.3.1
 
 ### Patch Changes
