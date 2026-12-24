@@ -121,3 +121,5 @@ export default tseslint.config({
 ```bash
 npm install -D @typescript/native@npm:typescript@7
 ```
+
+Both versions come with a `tsc` command, and `npx tsc` can run either one. `npx tsc -v` shows which.
