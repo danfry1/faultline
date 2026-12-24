@@ -5,7 +5,7 @@ Thanks for your interest in improving faultline! This document covers the workfl
 ## Prerequisites
 
 - [Bun](https://bun.sh) (the version is pinned in `package.json` under `packageManager`)
-- Node.js >= 18 (the published packages target Node 18+; CI verifies on 18/20/22)
+- Node.js 22.18 or later, for the build. The published library supports Node.js 18 and later, and CI checks it on 18, 20 and 22.
 
 ## Getting started
 
