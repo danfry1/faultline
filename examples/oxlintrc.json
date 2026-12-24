@@ -15,6 +15,7 @@
       }
     ],
     "faultline/uncovered-catch": "error",
+    "faultline/uncovered-switch": "error",
     "faultline/throw-type-mismatch": "error"
   }
 }

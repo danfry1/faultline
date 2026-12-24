@@ -29,6 +29,7 @@ In `.oxlintrc.json`, list the rules instead:
   "rules": {
     "faultline/no-leaked-error": "error",
     "faultline/no-unused-result": "error",
+    "faultline/uncovered-switch": "error",
     "faultline/no-raw-throw": ["warn", { "allowAppErrors": true }]
   }
 }
@@ -40,11 +41,11 @@ The rules read types with TypeScript 7.1 or later, which the plugin runs itself,
 
 Faultline is adopted in stages — the presets mirror that path. Start with `recommended` and tighten as you go.
 
-| Preset | Stage | `no-leaked-error` | `no-unused-result` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
-|---|---|---|---|---|---|---|
-| `recommended` | 1 — typed factories | `error` | `error` | `warn` (allows `throw AppError`) | `warn` (`attempt` only) | off |
-| `strict` | 2 — handle errors in catches | `error` | `error` | `warn` | `warn` | `error` |
-| `all` | 3 — Result types everywhere | `error` | `error` | `error` (no throws) | `error` | `error` |
+| Preset | Stage | `no-leaked-error` | `no-unused-result` | `uncovered-switch` | `no-raw-throw` | `uncovered-catch` | `throw-type-mismatch` |
+|---|---|---|---|---|---|---|---|
+| `recommended` | 1 — typed factories | `error` | `error` | `error` | `warn` (allows `throw AppError`) | `warn` (`attempt` only) | off |
+| `strict` | 2 — handle errors in catches | `error` | `error` | `error` | `warn` | `warn` | `error` |
+| `all` | 3 — Result types everywhere | `error` | `error` | `error` | `error` (no throws) | `error` | `error` |
 
 In ESLint, spread the whole preset (`...faultline.configs.strict`). In Oxlint, spread its `rules`.
 
@@ -57,6 +58,10 @@ Reports an error or a `Result` that is sent to a client as it is, such as `Respo
 ### `no-unused-result`
 
 Reports a `Result` or `Promise<Result>` that nothing receives, such as `await save(order);`. An error returned as a value is easy to drop without noticing, and TypeScript does not warn. Handle it, return it, log it with `.tapError(…)`, or write `void save(order)` to discard it on purpose.
+
+### `uncovered-switch`
+
+Reports a `switch (error._tag)` that has no case for some of the errors and no `default`, so that nothing happens when they occur. TypeScript only notices when the function has to return a value. Code after the switch that deals with the other errors is enough, such as `return err(error)`.
 
 ### `no-raw-throw`
 
