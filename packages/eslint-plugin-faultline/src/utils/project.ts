@@ -19,6 +19,11 @@ interface Config {
 /** Files that no config includes, such as scripts, are checked with the options of the nearest one. */
 interface LooseFiles {
   readonly fileNames: Set<string>;
+  /** Directories whose files were added. */
+  readonly directories: Set<string>;
+  /** The directory of the nearest config, or where the linter runs. */
+  readonly root: string;
+  readonly nearest: string | undefined;
   readonly options: RawCompilerOptions;
   id?: Project['id'];
 }
@@ -109,21 +114,67 @@ function findConfig(fileName: string): Config | LooseFiles | undefined {
   const key = nearest ?? '';
   let loose = looseFiles.get(key);
   if (!loose) {
-    loose = { fileNames: new Set(), options: nearest ? readConfig(nearest).options : DEFAULT_OPTIONS };
+    loose = {
+      fileNames: new Set(),
+      directories: new Set(),
+      root: nearest ? path.posix.dirname(nearest) : process.cwd().replaceAll('\\', '/'),
+      nearest,
+      options: nearest ? readConfig(nearest).options : DEFAULT_OPTIONS,
+    };
     looseFiles.set(key, loose);
   }
   return loose;
 }
 
+/** Adds the TypeScript files of a directory, and returns the directories in it that can hold more. */
+function readLooseDirectory(directory: string, loose: LooseFiles): string[] {
+  const inside: string[] = [];
+  for (const entry of readdirSync(directory, { withFileTypes: true })) {
+    const entryPath = path.posix.join(directory, entry.name);
+    if (entry.isDirectory()) {
+      if (entry.name !== 'node_modules' && !entry.name.startsWith('.')) inside.push(entryPath);
+    } else if (TS_FILE.test(entry.name) && !(loose.nearest && configIncluding(entryPath, loose.nearest))) {
+      loose.fileNames.add(entryPath);
+    }
+  }
+  loose.directories.add(directory);
+  return inside;
+}
+
+/**
+ * Adds a file with its neighbours. The program is rebuilt each time, so this also adds as many of
+ * the closest other directories as there are already: linting a whole project then takes a few
+ * rebuilds instead of one per directory, and an editor with one open file loads only that directory.
+ */
+function addLooseFile(fileName: string, loose: LooseFiles): void {
+  loose.fileNames.add(fileName);
+  const start = path.posix.dirname(fileName);
+  if (loose.directories.has(start)) return; // A new file
+  const limit = loose.directories.size * 2 + 1;
+  const isInRoot = start === loose.root || start.startsWith(loose.root.endsWith('/') ? loose.root : `${loose.root}/`);
+  const seen = new Set<string>();
+
+  for (let top = start; ; top = path.posix.dirname(top)) {
+    const queue = [top];
+    for (const directory of queue) {
+      if (seen.has(directory)) continue;
+      seen.add(directory);
+      // Files under another config have options of their own
+      if (directory !== top && existsSync(path.posix.join(directory, 'tsconfig.json'))) continue;
+      try {
+        queue.push(...readLooseDirectory(directory, loose));
+      } catch {
+        continue; // Not readable, so the linter cannot reach it either
+      }
+      if (loose.directories.size >= limit) return;
+    }
+    if (!isInRoot || top === loose.root) return;
+  }
+}
+
 function openLooseFile(fileName: string, loose: LooseFiles): Project | undefined {
   if (!loose.fileNames.has(fileName)) {
-    // The program is rebuilt when a file is added, so add its neighbours now
-    const directory = path.posix.dirname(fileName);
-    for (const neighbour of readdirSync(directory)) {
-      if (TS_FILE.test(neighbour)) loose.fileNames.add(path.posix.join(directory, neighbour));
-    }
-    loose.fileNames.add(fileName);
-
+    addLooseFile(fileName, loose);
     const program = { rootFiles: [...loose.fileNames], compilerOptions: loose.options };
     const known = new Set(snapshot?.getProjects().map(({ id }) => id));
     if (loose.id === undefined) {
