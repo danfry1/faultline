@@ -1,6 +1,6 @@
 {
   "name": "eslint-plugin-faultline",
-  "version": "0.3.1",
+  "version": "0.4.0",
   "description": "Oxlint and ESLint rules for typed errors: catch blocks that drop an error, ignored Results, and functions that throw errors they do not declare.",
   "type": "module",
   "main": "dist/index.js",
