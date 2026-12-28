@@ -1,5 +1,5 @@
 import type { TSESTree } from '@typescript-eslint/utils';
-import { isRethrow } from '../utils/catch-clause';
+import { isCaughtValue } from '../utils/catch-clause';
 import { createRule } from '../utils/create-rule';
 import { canHaveMembers, errorCarrier, sourceTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
@@ -107,7 +107,7 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
         const argument = node.argument;
 
         // `throw e` passes on an error that someone else threw
-        if (isRethrow(node) || isUnreachable(node)) return;
+        if (isCaughtValue(node.argument) || isUnreachable(node)) return;
 
         if (allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
           // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode

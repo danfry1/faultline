@@ -37,6 +37,9 @@ const WITHOUT_MEMBERS =
 
 export const isAny = (type: Type): boolean => (type.flags & ts.TypeFlags.Any) !== 0;
 
+/** Whether TypeScript knows nothing about the value, as in a `catch` block. */
+export const isUntyped = (type: Type): boolean => (type.flags & (ts.TypeFlags.Any | ts.TypeFlags.Unknown)) !== 0;
+
 /** Whether the type can be an error or a Result, which needs no question. An enum or `boolean` is a union too. */
 export const canHaveMembers = (type: Type): boolean => type.isUnionType() || (type.flags & WITHOUT_MEMBERS) === 0;
 

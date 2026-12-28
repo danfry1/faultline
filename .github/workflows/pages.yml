@@ -3,10 +3,11 @@ name: Deploy to GitHub Pages
 on:
   push:
     branches: [main]
-    # The changelog changes only when a release PR merges, so the site describes the released
-    # version. To publish a docs fix between releases, run this workflow by hand.
+    # The changelogs change only when a release PR merges, so the site describes the released
+    # versions. To publish a docs fix between releases, run this workflow by hand.
     paths:
       - 'packages/faultline/CHANGELOG.md'
+      - 'packages/eslint-plugin-faultline/CHANGELOG.md'
   workflow_dispatch:
 
 permissions: read-all

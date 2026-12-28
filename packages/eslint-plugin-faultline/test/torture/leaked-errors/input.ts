@@ -83,3 +83,25 @@ export const toQueue = () => {
 };
 type Json = string | number | null | Json[] | { [key: string]: Json };
 export const recursiveList = (body: Json) => Response.json(body); // line 85
+
+declare function work(): Promise<{ id: string }>;
+export async function sendsWhatItCaught() {
+  try {
+    res.json(await work());
+  } catch (e) {
+    if (typeof e === 'string') return res.json(e); // line 92
+    if (e instanceof Error) return res.json({ message: e.message }); // line 93
+    console.error(JSON.stringify(e)); // line 94
+    res.status(500).json({ ok: false, error: e }); // line 95
+  }
+}
+export const inCallback = () => work().then((user) => Response.json(user), (reason) => Response.json(reason)); // line 98
+export const inCatch = () => work().catch((e: unknown) => reply.code(500).send(e)); // line 99
+export async function safely() {
+  try {
+    return await work();
+  } catch (e) {
+    queue.send(e); // line 104
+    return [e].map((e: unknown) => res.json(e)).length ? toErrorResponse(e) : res.json(toProblemDetails(e)); // line 105
+  }
+}

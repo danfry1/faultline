@@ -26,18 +26,16 @@ export function walkNode(
   }
 }
 
-/** Whether `throw e` rethrows the `e` of a catch clause, `.catch(e => …)` or `.then(…, e => …)`. */
-export function isRethrow(node: TSESTree.ThrowStatement): boolean {
-  const { argument } = node;
-  if (argument?.type !== 'Identifier') return false;
-  const isThrown = (param: TSESTree.Node | null | undefined): boolean =>
-    param?.type === 'Identifier' && param.name === argument.name;
+/** Whether this is the `e` of a catch clause, `.catch(e => …)` or `.then(…, e => …)`. */
+export function isCaughtValue(node: TSESTree.Node | null): boolean {
+  if (node?.type !== 'Identifier') return false;
+  const isSame = (param: TSESTree.Node | null | undefined): boolean => param?.type === 'Identifier' && param.name === node.name;
 
   for (let current: TSESTree.Node | undefined = node.parent; current; current = current.parent) {
-    if (current.type === 'CatchClause' && isThrown(current.param)) return true;
+    if (current.type === 'CatchClause' && isSame(current.param)) return true;
     if (
-      (current.type === 'ArrowFunctionExpression' || current.type === 'FunctionExpression') &&
-      current.params.some(isThrown)
+      (current.type === 'ArrowFunctionExpression' || current.type === 'FunctionExpression' || current.type === 'FunctionDeclaration') &&
+      current.params.some(isSame)
     ) {
       return isRejectionHandler(current);
     }
@@ -45,9 +43,9 @@ export function isRethrow(node: TSESTree.ThrowStatement): boolean {
   return false;
 }
 
-function isRejectionHandler(fn: TSESTree.ArrowFunctionExpression | TSESTree.FunctionExpression): boolean {
+function isRejectionHandler(fn: TSESTree.Node): boolean {
   const call = fn.parent;
-  if (call.type !== 'CallExpression' || call.callee.type !== 'MemberExpression') return false;
+  if (call?.type !== 'CallExpression' || call.callee.type !== 'MemberExpression') return false;
   const { property } = call.callee;
   if (property.type !== 'Identifier') return false;
   return (

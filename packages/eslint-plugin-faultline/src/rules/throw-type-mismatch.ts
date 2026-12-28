@@ -1,6 +1,6 @@
 import type { TSESTree } from '@typescript-eslint/utils';
 import type { Type } from '@typescript/native/sync';
-import { analyzeCatch, isRethrow } from '../utils/catch-clause';
+import { analyzeCatch, isCaughtValue } from '../utils/catch-clause';
 import { canHaveMembers, errorTags, isAny, thrownTags } from '../utils/type-analysis';
 import type { Question } from '../utils/type-analysis';
 import { callbackExit, declaredRejections, nameOf, rejectingParts } from '../utils/rejections';
@@ -222,7 +222,7 @@ export const throwTypeMismatch = createRule({
 
     return {
       ThrowStatement(node: TSESTree.ThrowStatement) {
-        if (!node.argument || isRethrow(node)) return;
+        if (!node.argument || isCaughtValue(node.argument)) return;
         const receiver = receivingFunction(node);
         if (receiver) throws.push({ argument: node.argument, fn: receiver.fn });
       },
