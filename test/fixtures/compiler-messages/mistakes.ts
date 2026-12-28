@@ -1,7 +1,7 @@
 // Common mistakes. The compiler's message for each has to end in a line with the text above it.
 // Checked by packages/faultline/test/compiler-messages.test.ts.
 import {
-  attempt, defineBoundary, defineErrors, err, fromClientResult, gen, narrowError, ok, retry, toClientResult,
+  attempt, defineBoundary, defineError, defineErrors, err, fromClientResult, gen, narrowError, ok, retry, toClientResult,
   toErrorResponse, toResponse, transaction,
 } from 'faultline';
 
@@ -31,6 +31,12 @@ gen(async function* () { const u: unknown = yield await getUser('1'); return u; 
 
 //! 'write yield* instead of yield'
 gen(function* () { const u: unknown = yield user; return u; });
+
+//! Did you mean to write 'status'?
+defineErrors('Typo', { Gone: { stauts: 410 } });
+
+//! an error has only these fields: code, status, message, expose
+defineError({ tag: 'Typo.Gone', status: 410, mesage: 'Gone' });
 
 //! 'add a status to the definition of': "Cart.Lost"
 toErrorResponse(CartErrors.Lost());

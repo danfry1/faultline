@@ -16,10 +16,7 @@ type Options = [{ allowAppErrors?: boolean }?];
  * - PascalCase function calls: `NotFound(...)` (single factories from defineError)
  * - `fromUnknown(...)` and `narrowError(...)`
  *
- * Does NOT allow (still flagged):
- * - Lowercase bare function calls: `doSomething()`, `createError()`
- * - Constructor calls: `new Error(...)`
- * - Literals, and variables that are neither a typed error nor a rethrown catch parameter
+ * Anything else is allowed only if its type is a typed error, as for a helper that creates one.
  */
 function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
   if (argument.type !== 'CallExpression') return false;
@@ -37,6 +34,9 @@ function isLikelyAppErrorFactory(argument: TSESTree.Expression): boolean {
 
   return false;
 }
+
+/** Expressions that are known not to be a typed error, without asking the compiler. */
+const UNTYPED = new Set<string>(['NewExpression', 'Literal', 'TemplateLiteral', 'ObjectExpression', 'ArrayExpression']);
 
 /** Whether the function around it takes a `never`, as `assertNever(value: never)` does: the throw cannot happen. */
 function isUnreachable(node: TSESTree.ThrowStatement): boolean {
@@ -87,9 +87,9 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
   create(context) {
     const allowAppErrors = context.options[0]?.allowAppErrors ?? false;
 
-    /** Whether a variable or property is a typed error, or a definition that was not called, as in `throw UserErrors.NotFound`. */
+    /** Whether it is a typed error, or a definition that was not called, as in `throw UserErrors.NotFound`. */
     function kindOf(argument: TSESTree.Expression): 'error' | 'definition' | undefined {
-      if (argument.type !== 'Identifier' && argument.type !== 'MemberExpression') return undefined;
+      if (UNTYPED.has(argument.type)) return undefined;
       const services = getTypeServices(context);
       if (!services) return undefined;
       const { checker, toTs, ask } = services;
@@ -102,29 +102,29 @@ export const noRawThrow = createRule<'noRawThrow' | 'noRawThrowUseFactory' | 'no
       return ask([kind()])[0];
     }
 
+    function check(node: TSESTree.ThrowStatement, argument: TSESTree.Expression): void {
+      // `throw failed ? Errors.Failed() : new Error()` throws either
+      if (argument.type === 'ConditionalExpression') {
+        check(node, argument.consequent);
+        check(node, argument.alternate);
+        return;
+      }
+      // `throw e` passes on an error that someone else threw
+      if (isCaughtValue(argument)) return;
+      if (allowAppErrors && isLikelyAppErrorFactory(argument)) return;
+
+      const kind = kindOf(argument);
+      if (kind === 'error' && allowAppErrors) return;
+      context.report(
+        kind === 'definition'
+          ? { node, messageId: 'notCalled', data: { name: context.sourceCode.getText(argument) } }
+          : { node, messageId: allowAppErrors ? 'noRawThrowUseFactory' : 'noRawThrow' },
+      );
+    }
+
     return {
       ThrowStatement(node) {
-        const argument = node.argument;
-
-        // `throw e` passes on an error that someone else threw
-        if (isCaughtValue(node.argument) || isUnreachable(node)) return;
-
-        if (allowAppErrors && argument && isLikelyAppErrorFactory(argument)) {
-          // Factory call (e.g., UserErrors.NotFound(...)) — allowed in allowAppErrors mode
-          return;
-        }
-
-        const kind = argument ? kindOf(argument) : undefined;
-        if (kind === 'error' && allowAppErrors) return;
-        if (kind === 'definition') {
-          context.report({ node, messageId: 'notCalled', data: { name: context.sourceCode.getText(argument) } });
-          return;
-        }
-
-        context.report({
-          node,
-          messageId: allowAppErrors ? 'noRawThrowUseFactory' : 'noRawThrow',
-        });
+        if (!isUnreachable(node)) check(node, node.argument);
       },
     };
   },

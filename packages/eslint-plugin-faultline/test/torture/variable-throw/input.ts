@@ -24,6 +24,18 @@ export function typed(id: string): void {
   throw failed.error;
 }
 
+const notFound = () => E.A();
+const plain = () => new Error('plain');
+
+export async function made(id: string): Promise<void> {
+  if (id === '1') throw notFound();
+  if (id === '2') throw id ? E.A() : E.B();
+  if (id === '3') throw await Promise.resolve(E.A());
+  if (id === '4') throw (notFound() satisfies AppError);
+  if (id === '5') throw plain();
+  throw id ? notFound() : new Error('raw');
+}
+
 export function anyTag(error: AppError): never {
   throw error;
 }

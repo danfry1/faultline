@@ -73,6 +73,8 @@ const checkout = (userId: string, cartId: string) =>
 Run independent steps concurrently with `all`:
 
 ```ts
+import { all } from 'faultline';
+
 const loaded = all(await Promise.all([findUser(userId), loadCart(cartId)]));
 // Result<readonly [User, Cart], System.Combined>
 ```
@@ -84,7 +86,7 @@ const loaded = all(await Promise.all([findUser(userId), loadCart(cartId)]));
 `all` does not stop at the first error, which is what a form needs:
 
 ```ts
-import { all, flattenErrors } from 'faultline';
+import { all, flattenErrors, isErr } from 'faultline';
 
 const result = all([
   validateName(input.name),

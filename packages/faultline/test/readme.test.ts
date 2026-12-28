@@ -122,7 +122,8 @@ const snippets = Object.entries(documents).flatMap(([document, text]) =>
     line: text.slice(0, match.index).split('\n').length + 1,
     code: match[1]!,
   })),
-);
+  // The files of Getting started, which scripts/check-install.ts compiles and runs together
+).filter(({ document, code }) => !(document === 'docs/getting-started.md' && /^\/\/ \w+\.ts\n/.test(code)));
 
 test('every TypeScript snippet in the README and docs compiles', () => {
   const files = new Map<string, string>();

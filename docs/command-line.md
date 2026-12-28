@@ -34,8 +34,8 @@ Add `--json` to use the data yourself.
 
 `npx faultline check` prints only what is wrong. It fails if there are errors, and passes if there are only warnings:
 
-- **Errors:** a tag that is defined twice, a [boundary](./boundaries.md) that misses a case, and a Next.js action that returns a `Result`.
-- **Warnings:** a code that is used twice, an error that nothing creates, an error without a status that is sent to clients, and one that is [missing from the API docs](./openapi.md#keep-the-documentation-complete).
+- **Errors:** a tag that is defined twice, a misspelled tag in `isErrorTag(e, 'User.NotFond')`, a [boundary](./boundaries.md) that misses a case, and a Next.js action that returns a `Result`.
+- **Warnings:** a code that is used twice, an error that nothing creates, an error without a status that is sent to clients, one that is [missing from the API docs](./openapi.md#keep-the-documentation-complete), and code that does not compile, as its errors cannot be followed.
 
 Files named `*.test.ts` or `*.spec.ts` are not read, so an error that only a test creates counts as never created. One that a method of an interface declares does not, because its implementation may be elsewhere.
 

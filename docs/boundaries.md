@@ -7,7 +7,7 @@ You often do not need this page. [`toProblemDetails`](./server-and-client.md#sen
 `defineBoundary` takes a function for each error of the group. When someone adds an error, it does not compile until there is one for it:
 
 ```ts
-import { defineBoundary } from 'faultline';
+import { defineBoundary, defineErrors } from 'faultline';
 
 const HttpErrors = defineErrors('Http', {
   NotFound: { status: 404, message: (data: { resource: string; id: string }) => `${data.resource} ${data.id} not found` },
@@ -36,6 +36,8 @@ The original error becomes the `cause` of the new one, even if a handler sets an
 The compiler makes sure that `map` is complete, but an `any` or a cast can still let another error through. The boundary then throws `System.BoundaryViolation`. Where a throw would do harm, use `try`, which returns a `Result`:
 
 ```ts
+import { isErr } from 'faultline';
+
 const result = userToHttp.try(domainError); // Result<HttpError, System.BoundaryViolation>
 if (isErr(result)) logUnmappedError(result.error);
 else respondWith(result.value);

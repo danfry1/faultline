@@ -4,7 +4,6 @@ export const UserErrors = defineErrors('User', {
   NotFound: {
     code: 'USER_NOT_FOUND',
     status: 404,
-    params: (input: { userId: string }) => input,
     message: (data: { userId: string }) => `User ${data.userId} not found`,
   },
   Unauthorized: {
@@ -17,7 +16,6 @@ export const HttpErrors = defineErrors('Http', {
   NotFound: {
     code: 'HTTP_NOT_FOUND',
     status: 404,
-    params: (input: { resource: string; id: string }) => input,
     message: (data: { resource: string; id: string }) =>
       `${data.resource}:${data.id} not found`,
   },

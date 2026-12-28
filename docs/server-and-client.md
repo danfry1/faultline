@@ -30,7 +30,7 @@ async function handler(request: Request): Promise<Response> {
 - **A forgotten status does not compile.** Passing a typed error defined without a `status` is a type error that names it. A `catch` variable is `unknown`, so there an error without a status is sent as a 500.
 - **`data`** is sent only for the fields a definition lists in `expose` ([see below](#handle-it-in-the-client)).
 - Other `data`, `context`, `cause` and stacks are never sent. Add your own members with `extensions: (error) => ({ … })`.
-- A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden.
+- A combined error from `all()` lists each failure under `errors`, unless one of them has to stay hidden. Its status is the one they share. If they differ, it is 400 when all are 4xx, and 500 otherwise.
 
 If your functions return Results, `toResponse` sends either outcome:
 

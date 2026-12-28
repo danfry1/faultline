@@ -6,6 +6,7 @@
  * Packs both packages and installs them in two new projects outside the repository: one with
  * TypeScript 7, one with an older TypeScript next to it. The workspace itself can't show a refused
  * peer dependency, a file missing from the package, or an import that only resolves here.
+ * The first project also follows docs/getting-started.md, so the page works as it is written.
  */
 import { mkdir, mkdtemp, realpath, rm, symlink } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
@@ -126,7 +127,31 @@ async function createProject(dir: string, dependencies: string[], tsc: string): 
   await expectRun(dir, ['node', tsc]);
   await expectRun(dir, ['node', 'out/esm.js'], ["esm 2 404 [ '403', '404', '500' ]"]);
   await expectRun(dir, ['node', 'out/cjs.cjs'], ["cjs 410 [ '410', '500' ]"]);
+  const { version } = await Bun.file(`${root}packages/faultline/package.json`).json();
+  await expectRun(dir, ['node_modules/.bin/faultline', '--version'], [version]);
   await expectRun(dir, ['node_modules/.bin/faultline', 'explain', 'User.NotFound'], ['User.NotFound', 'src/esm.ts']);
+}
+
+/** Follows docs/getting-started.md to the letter: the files, the commands and what they print. */
+async function followGuide(dir: string): Promise<void> {
+  const guide = await Bun.file(`${root}docs/getting-started.md`).text();
+  const blocks = [...guide.matchAll(/^```\w*\n([\s\S]*?)^```/gm)].map(([, text]) => text!);
+  const files = blocks.flatMap((text) => {
+    const name = /^\/\/ (\S+\.ts)\n/.exec(text)?.[1];
+    return name ? [{ name, text }] : [];
+  });
+  const printed = /It prints `(.+)`/.exec(guide)?.[1];
+  const overview = blocks.find((text) => text.startsWith('User errors.ts'));
+  if (files.length !== 4 || !printed || !overview) throw new Error('docs/getting-started.md has changed: update followGuide in scripts/check-install.ts');
+
+  await Bun.write(`${dir}/package.json`, JSON.stringify({ name: 'guide', private: true, type: 'module' }));
+  const tsc = '../node_modules/typescript/bin/tsc';
+  await expectRun(dir, ['node', tsc, '--init']);
+  for (const { name, text } of files) await Bun.write(`${dir}/${name}`, text);
+  await expectRun(dir, ['node', tsc]);
+  await expectRun(dir, ['node', 'app.js'], [printed]);
+  await expectRun(dir, ['../node_modules/.bin/oxlint', '--deny-warnings']);
+  await expectRun(dir, ['../node_modules/.bin/faultline'], [overview]);
 }
 
 const work = await realpath(await mkdtemp(`${tmpdir()}/faultline-install-`));
@@ -144,6 +169,7 @@ try {
       const dir = `${work}/current`;
       await createProject(dir, [...tarballs, `typescript@${current}`, `oxlint@${oxlint}`], 'node_modules/typescript/bin/tsc');
       await expectRun(dir, ['node_modules/.bin/oxlint', 'src'], mistake, 1);
+      await followGuide(`${dir}/guide`);
     },
     [`TypeScript ${older} with ${current} next to it, and ESLint`]: async () => {
       const dir = `${work}/older`;

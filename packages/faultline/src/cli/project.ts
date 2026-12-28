@@ -1,13 +1,14 @@
 import { existsSync, readdirSync } from 'node:fs';
 import * as path from 'node:path';
 import type { SourceFile } from '@typescript/native/ast';
-import type { Checker, ParsedCommandLine, RawCompilerOptions } from '@typescript/native/sync';
+import type { Checker, ParsedCommandLine, Program, RawCompilerOptions } from '@typescript/native/sync';
 import { ts } from './compiler';
 
 /** A source file to analyze, with the checker of the project it belongs to. */
 export interface ProjectFile {
   readonly file: SourceFile;
   readonly checker: Checker;
+  readonly program: Program;
 }
 
 const DEFAULT_OPTIONS: RawCompilerOptions = {
@@ -69,7 +70,7 @@ export function openProject(directory: string): ProjectFile[] {
     for (const fileName of program.getSourceFileNames()) {
       if (files.has(fileName) || !isInside(fileName) || TEST_FILE.test(fileName) || /\.d\.[cm]?ts$/.test(fileName)) continue;
       const file = program.getSourceFile(fileName);
-      if (file) files.set(fileName, { file, checker });
+      if (file) files.set(fileName, { file, checker, program });
     }
   }
   return [...files.values()];

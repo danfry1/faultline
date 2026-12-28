@@ -71,14 +71,22 @@ export function withBase<T>(directory: string, ref: string, use: (directory: str
     }
 
     // What git does not have: installed packages, and generated files such as a package's `dist`
-    const ignored = git(root, ['ls-files', '-z', '--others', '--ignored', '--exclude-standard', '--directory']) ?? '';
-    for (const entry of ignored.split('\0')) {
-      if (!entry.endsWith('/')) continue;
-      const relative = entry.slice(0, -1);
+    const list = (...args: string[]): string[] =>
+      (git(root, ['ls-files', '-z', '--others', '--directory', ...args]) ?? '').split('\0').flatMap((entry) => entry.replace(/\/$/, '') || []);
+    const isModules = (relative: string): boolean => path.basename(relative) === 'node_modules';
+    // `node_modules/` in a .gitignore does not match a link to a directory, so look for those too
+    for (const relative of new Set([...list('--ignored', '--exclude-standard'), ...list().filter(isModules)])) {
       const source = path.join(root, relative);
+      if (!isDirectory(source)) continue;
       const target = path.join(copy, relative);
-      if (path.basename(relative) === 'node_modules') linkModules(source, target, root, copy);
+      if (isModules(relative)) linkModules(source, target, root, copy);
       else link(source, target);
+    }
+    // Packages can be installed above the repository, as for a worktree inside it. The nearest ones win
+    for (let above = path.dirname(root); ; above = path.dirname(above)) {
+      const source = path.join(above, 'node_modules');
+      if (isDirectory(source)) linkModules(source, path.join(temporary, 'node_modules'), root, copy);
+      if (above === path.dirname(above)) break;
     }
 
     const project = path.join(copy, path.relative(root, cwd));
