@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 
-import { statSync, writeFileSync } from 'node:fs';
+import { readFileSync, statSync, writeFileSync } from 'node:fs';
 import * as path from 'node:path';
 import { parseArgs } from 'node:util';
 
@@ -18,18 +18,20 @@ with it, and where it is handled.
 Options:
   --html <file>   Write the overview as a page to open in a browser
   --json          Print it as JSON
+  --version       Print the version of faultline
   --help          Show this
 `;
 
 const COMMANDS = ['check', 'diff', 'explain'] as const;
 type Command = 'overview' | (typeof COMMANDS)[number];
 
-function readArgs(): { command: Command; ref: string; error: string; cwd: string; json: boolean; html: string | undefined } | undefined {
+function readArgs(): 'version' | { command: Command; ref: string; error: string; cwd: string; json: boolean; html: string | undefined } | undefined {
   const { values, positionals } = parseArgs({
     allowPositionals: true,
-    options: { html: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' } },
+    options: { html: { type: 'string' }, json: { type: 'boolean' }, help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' } },
   });
   if (values.help) return undefined;
+  if (values.version) return 'version';
   const [first] = positionals;
   const command = COMMANDS.find((name) => name === first) ?? 'overview';
   const rest = command === 'overview' ? positionals : positionals.slice(1);
@@ -58,6 +60,12 @@ async function main(): Promise<void> {
     return;
   }
 
+  if (args === 'version') {
+    const { version } = JSON.parse(readFileSync(new URL('../../package.json', import.meta.url), 'utf8')) as { version: string };
+    console.log(version);
+    return;
+  }
+
   // Loads the TypeScript compiler, which `--help` does not need
   const { analyzeProject } = await import('./analyze');
   const { renderOverview, renderProblems } = await import('./render-text');
@@ -77,7 +85,7 @@ async function main(): Promise<void> {
     return;
   }
 
-  const overview = analyzeProject(args.cwd);
+  const overview = analyzeProject(args.cwd, { findTypeErrors: args.command === 'check' });
   if (args.command === 'check') {
     const { problems, errors } = overview;
     const isEmpty = !errors.some(({ definedAt }) => definedAt);

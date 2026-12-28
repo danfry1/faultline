@@ -6,17 +6,20 @@ Define an error once, and use that definition everywhere: to throw it, to send i
 
 ```bash
 npm install faultline
-npm install -D eslint-plugin-faultline  # recommended
+npm install -D typescript@7 oxlint eslint-plugin-faultline
 ```
 
-Faultline supports TypeScript 7.1 and later. The types mention `Response` and `AbortSignal`, so your project needs `@types/node` or the `DOM` library, as most have.
+Faultline supports TypeScript 7.1 and later. If other tools need an older one, [keep both](./linting.md#eslint). The last two packages are for [the linter](#turn-on-the-linter), which is optional.
+
+Starting from an empty folder? Run `npm init -y`, `npm pkg set type=module` and `npx tsc --init` as well. The code on this page uses `import`, which Node.js otherwise does not expect in a new project.
 
 ## Define your errors
 
 ```ts
+// errors.ts
 import { defineErrors } from 'faultline';
 
-const UserErrors = defineErrors('User', {
+export const UserErrors = defineErrors('User', {
   NotFound: {
     status: 404,
     message: (data: { userId: string }) => `User ${data.userId} not found`,
@@ -34,8 +37,13 @@ The parameter of `message` is the data the error carries. Each error also gets a
 ## Throw one
 
 ```ts
-async function getUser(id: string): Promise<User> {
-  const user = await db.users.findUnique({ where: { id } });
+// users.ts
+import { UserErrors } from './errors.js';
+
+const users = new Map([['1', { id: '1', name: 'Ada' }]]);
+
+export function getUser(id: string) {
+  const user = users.get(id);
   if (!user) throw UserErrors.NotFound({ userId: id });
   return user;
 }
@@ -46,23 +54,28 @@ It is a real `Error` with a stack trace, so everything that handles errors handl
 ## Handle it
 
 ```ts
+// app.ts
 import { isErrorTag } from 'faultline';
+import { UserErrors } from './errors.js';
+import { getUser } from './users.js';
 
-try {
-  await getUser(id);
-} catch (e) {
-  if (!isErrorTag(e, UserErrors.NotFound)) throw e;
-  console.log(e.data.userId); // string
+function showUser(id: string): string {
+  try {
+    return getUser(id).name;
+  } catch (e) {
+    if (!isErrorTag(e, UserErrors.NotFound)) throw e;
+    return `There is no user ${e.data.userId}`; // userId is a string
+  }
 }
+
+console.log(showUser('2'));
 ```
+
+Compile and run it with `npx tsc && node app.js`. It prints `There is no user 2`.
 
 ## Turn on the linter
 
-The rules run in [Oxlint](https://oxc.rs):
-
-```bash
-npm install -D oxlint
-```
+The rules run in [Oxlint](https://oxc.rs), with `npx oxlint`:
 
 ```js
 // oxlint.config.ts
@@ -87,10 +100,12 @@ It lists every error, the functions it goes through, and where it is handled:
 
 ```
 User errors.ts
+  InvalidEmail  400
   NotFound  404
-    created     getUser (users.ts:9)
-    handled     showUser (users.ts:17)
+    created     getUser (users.ts:8)
+    handled     showUser (app.ts:10)
     undeclared  getUser
+  Unauthorized  401
 ```
 
 `undeclared` means that nothing in the type of `getUser` says that it throws. That is fine to begin with, and [`throws`](./throw-and-catch.md#declare-what-a-function-throws) adds it. In a project that throws plain errors, the command lists those, as a place to start. [More about the command](./command-line.md).
@@ -104,7 +119,7 @@ Most messages say what to do, in the last line: `Property ''add a handler for'' 
 | `Type 'Promise<…>' must have a '[Symbol.asyncIterator]()' method`, in `gen` | Add `await`: `yield* await findUser(id)` |
 | `Argument of type 'string' is not assignable to parameter of type 'AppError<…>'`, for `err('…')` | Create the error with a definition: `err(UserErrors.NotFound({ userId }))` |
 | `Property 'value' does not exist on type 'ResultErr<…>'` | Check for a failure first: `if (isErr(result)) return result;` |
-| `Argument of type 'AppError<…>' is not assignable to parameter of type 'ErrorSource'` | Pass the definition without calling it: `UserErrors.NotFound`, not `UserErrors.NotFound({ … })` |
+| `Property '[ErrorOutput]' is missing in type 'AppError<…>'`, or `Argument of type 'AppError<…>' is not assignable to parameter of type …`, for `isErrorTag`, `throws` and others that take a definition | Pass the definition without calling it: `UserErrors.NotFound`, not `UserErrors.NotFound({ … })` |
 | `Argument of type 'ResultErr<…>' is not assignable to parameter of type 'Result<…>'`, when calling your own `<T, E>(result: Result<T, E>)` | TypeScript infers only the first of several errors. Take `Result<unknown, AppError>`, or `<R extends Result<unknown, AppError>>(result: R)` to keep the type |
 
 ## Where to go next

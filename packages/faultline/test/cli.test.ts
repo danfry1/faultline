@@ -250,14 +250,34 @@ describe('faultline', () => {
   test('check fails on errors, and says where they are', () => {
     const { stdout, exitCode } = faultline('check', fixture('broken-app'));
     expect(exitCode).toBe(1);
-    expect(stdout).toContain('errors.ts:16: error: User.NotFound is already defined at errors.ts:4. [duplicate-tag]');
+    expect(stdout).toContain('errors.ts:15: error: User.NotFound is already defined at errors.ts:4. [duplicate-tag]');
     expect(stdout).toContain('boundaries.ts:5: error: Boundary domain-to-http does not map User.Unauthorized. [boundary-missing-case]');
   });
 
   test('check passes with warnings only', () => {
     const { stdout, exitCode } = faultline('check', fixture('sample-app'));
     expect(exitCode).toBe(0);
-    expect(stdout).toBe('errors.ts:10: warning: User.Unauthorized is defined but never created. [unused-error]\n');
+    expect(stdout).toBe('errors.ts:9: warning: User.Unauthorized is defined but never created. [unused-error]\n');
+  });
+
+  test('check finds a misspelled tag, and code that does not compile', () => {
+    const { stdout, exitCode } = faultline('check', fixture('mistaken-app'));
+    expect(exitCode).toBe(1);
+    expect(stdout.trimEnd().split('\n')).toEqual([
+      expect.stringMatching(/^index\.ts:9: error: There is no error User\.NotFond, .*\[unknown-tag\]$/),
+      expect.stringMatching(/^index\.ts:13: warning: This and 1 more place do not compile, .*\[type-errors\]$/),
+    ]);
+  });
+
+  test('follows errors made by a helper or a boundary', () => {
+    const { errors, functions } = overview(fixture('helper-app'));
+    const find = (tag: string) => errors.find((error) => error.tag === tag)!;
+    expect(find('User.Missing')).toMatchObject({
+      createdAt: [{ in: 'missing' }], undeclaredBy: ['thrown', 'stored', 'load'], endsIn: [],
+      handledAt: [{ in: 'converted' }, { in: 'mapped' }, { in: 'tried' }],
+    });
+    expect(find('Http.NotFound').undeclaredBy).toEqual(['converted']);
+    expect(functions.map(({ name }) => name)).toContain('thrown');
   });
 
   test('explains one error, found by its tag, its code or a part of them', () => {

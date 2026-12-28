@@ -6,4 +6,6 @@ export const expected: RuleExpectation[] = [
   { rule: 'no-raw-throw', line: 11, messageId: 'noRawThrowUseFactory', note: 'expected: rule flags throw of unknown-typed variable' },
   { rule: 'no-raw-throw', line: 15, messageId: 'notCalled' },
   { rule: 'no-raw-throw', line: 17, messageId: 'notCalled' },
+  { rule: 'no-raw-throw', line: 35, messageId: 'noRawThrowUseFactory', note: 'a helper that makes a plain Error' },
+  { rule: 'no-raw-throw', line: 36, messageId: 'noRawThrowUseFactory', note: 'one of the two is a plain Error' },
 ];

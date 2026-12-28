@@ -67,6 +67,8 @@ export interface Problem extends Location {
     | 'duplicate-tag'
     | 'duplicate-code'
     | 'unused-error'
+    | 'unknown-tag'
+    | 'type-errors'
     | 'sent-without-status'
     | 'undocumented-error'
     | 'unanswered-error'
@@ -147,6 +149,13 @@ function sourceTags(checker: Checker, expression: TS.Expression): string[] {
   if (ts.isArrayLiteralExpression(node)) return node.elements.flatMap((element) => sourceTags(checker, element));
   const output = outputType(checker, checker.getTypeAtLocation(node));
   return output ? errorTags(checker, output) : [];
+}
+
+/** The errors that a function made by `defineBoundary` converts. */
+function convertedTags(checker: Checker, type: Type): string[] {
+  if (!type.isTypeReference() || type.getSymbol()?.name !== 'Boundary') return [];
+  const [from] = checker.getTypeArguments(type);
+  return from ? errorTags(checker, from) : [];
 }
 
 /** The errors that a call with this return type can fail with. */
@@ -385,8 +394,11 @@ const keys = (node: TS.Expression | undefined): string[] =>
 
 // Analysis
 
-/** Reads a project and describes every error in it: where it comes from, and where it goes. */
-export function analyzeProject(directory: string): Overview {
+/**
+ * Reads a project and describes every error in it: where it comes from, and where it goes.
+ * `findTypeErrors` also looks for code that does not compile, which takes as long as `tsc`.
+ */
+export function analyzeProject(directory: string, { findTypeErrors = false } = {}): Overview {
   const cwd = path.resolve(directory);
   const files = openProject(cwd);
 
@@ -436,6 +448,8 @@ export function analyzeProject(directory: string): Overview {
   /** The functions of routes, which the framework calls. */
   const routes = new Map<string, { framework: Framework; app: string | undefined }[]>();
   const literals: { tag: string; place: Place }[] = [];
+  /** Tags given to `isErrorTag` as text, which the compiler cannot check. */
+  const namedTags: { tag: string; place: Place }[] = [];
 
   const locate = (node: TS.Node): Location => {
     const file = node.getSourceFile();
@@ -549,12 +563,18 @@ export function analyzeProject(directory: string): Overview {
         if (callee === 'all') addCombined(node, checker);
         // `ids.map(load)` calls `load` too
         const [callback] = node.arguments;
+        // `userToHttp(error)`, and `result.mapErr(userToHttp)`: the original error ends here
+        const boundary = callback && callee === 'mapErr' && isReference(callback) ? callback
+          : callee === 'try' && ts.isPropertyAccessExpression(node.expression) ? node.expression.expression
+          : node.expression;
+        for (const tag of convertedTags(checker, checker.getTypeAtLocation(boundary))) literals.push({ tag, place: placeOf(node) });
         if (callback && callee && PASSES_ON.has(callee) && isReference(callback)) addCall(node, callback, checker);
       }
       const [, source] = node.arguments;
       if (callee === 'isErrorTag' && source && !isText(source)) {
         for (const tag of sourceTags(checker, source)) literals.push({ tag, place: placeOf(node) });
       }
+      if (callee === 'isErrorTag' && source && isText(source)) namedTags.push({ tag: source.text, place: placeOf(source) });
       // A boundary's keys are its mappings, not handlers
       if (callee === 'defineBoundary') {
         const map = property(node.arguments[0], 'map');
@@ -1092,7 +1112,7 @@ export function analyzeProject(directory: string): Overview {
     const failingRoutes = [...receives].filter((route) => (functions.get(route)?.rejects.size ?? 0) > 0);
     const gets = new Set([...failing.flatMap(failuresOf), ...failingRoutes.flatMap((route) => [...(functions.get(route)?.rejects ?? [])])]);
     entry.calls = unique([...failing, ...failingRoutes].flatMap((callee) => functions.get(callee)?.entry.name ?? []));
-    for (const tag of unique([...entry.errors, ...gets, ...creates])) {
+    for (const tag of unique([...entry.errors, ...gets, ...creates, ...(leaks.get(id) ?? [])])) {
       if (tag === ANY_ERROR || entry.errors.includes(tag) || entry.errors.includes(ANY_ERROR)) continue;
       const error = errorEntry(tag);
       // What is left after `if (isErrorTag(…)) return` is not in the type of a caught error
@@ -1127,8 +1147,35 @@ export function analyzeProject(directory: string): Overview {
     }
   }
 
+  // A tag from elsewhere is fine, but this project defines all the errors of its own namespaces
+  const namespaceOf = (tag: string): string | undefined => /^(.+)\./.exec(tag)?.[1];
+  const namespaces = new Set(defined.map(({ tag }) => namespaceOf(tag)));
+  for (const { tag, place: { file, line } } of namedTags) {
+    const namespace = namespaceOf(tag);
+    if (namespace === undefined || !namespaces.has(namespace) || errors.has(tag)) continue;
+    problems.push({
+      severity: 'error', code: 'unknown-tag', file, line,
+      message: `There is no error ${tag}, so this never matches. Give isErrorTag the definition instead of its tag.`,
+    });
+  }
+
   reportUndocumented();
   reportUnanswered();
+  if (findTypeErrors) reportTypeErrors();
+
+  /** What does not compile has no type to follow, so its errors are missing from the rest. */
+  function reportTypeErrors(): void {
+    const found = files.flatMap(({ file, program }) => program.getSemanticDiagnostics(file.fileName)
+      .map(({ pos }) => ({ file, pos })));
+    const [first] = found;
+    if (!first) return;
+    problems.push({
+      severity: 'warning', code: 'type-errors',
+      file: path.relative(cwd, first.file.fileName).replaceAll('\\', '/'),
+      line: first.file.getLineAndCharacterOfPosition(first.pos).line + 1,
+      message: `${found.length === 1 ? 'This does' : `This and ${found.length - 1} more ${found.length === 2 ? 'place do' : 'places do'}`} not compile, so other problems can be missing or wrong. Run tsc first.`,
+    });
+  }
 
   /** Next.js answers for a route handler or an action that throws, without what the error says. */
   function reportUnanswered(): void {
@@ -1195,9 +1242,9 @@ export function analyzeProject(directory: string): Overview {
 
   return {
     errors: [...errors.values()].sort((a, b) => a.tag.localeCompare(b.tag)),
-    functions: [...functions.values()]
-      .filter(({ entry, creates }) => entry.errors.length > 0 || entry.calls.length > 0 || creates.size > 0)
-      .map(({ entry }) => entry)
+    functions: [...functions]
+      .filter(([id, { entry, creates }]) => entry.errors.length > 0 || entry.calls.length > 0 || creates.size > 0 || leaks.get(id)?.size)
+      .map(([, { entry }]) => entry)
       .sort((a, b) => a.name.localeCompare(b.name)),
     boundaries: boundaries.sort((a, b) => a.name.localeCompare(b.name)),
     rawThrows: rawThrows.sort((a, b) => a.type.localeCompare(b.type) || a.file.localeCompare(b.file) || a.line - b.line),

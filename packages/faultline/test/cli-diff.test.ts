@@ -129,6 +129,35 @@ test('knows a function that moved, and tells two of the same name apart', () => 
   git('switch', '-q', 'feature');
 });
 
+test('finds packages that are linked, or installed above the repository', () => {
+  git('stash', '-q');
+  const changes = (cwd: string) => JSON.parse(run(['node', join(dist, 'index.js'), 'diff', 'main', '--json'], cwd).stdout);
+  const { compilerOptions: { paths: _, ...options }, ...rest } = JSON.parse(git('show', 'main:tsconfig.json').stdout);
+  git('switch', '-qc', 'installed', 'main');
+  write('tsconfig.json', JSON.stringify({ ...rest, compilerOptions: options }));
+  // This does not match a link, as that is not a directory
+  write('.gitignore', 'node_modules/\n.worktrees\n');
+  git('commit', '-qam', 'use the installed package');
+  git('branch', '-f', 'main');
+  write('node_modules/faultline/package.json', JSON.stringify({ name: 'faultline', type: 'module', exports: './index.ts' }));
+  write('node_modules/faultline/index.ts', "export * from './src/index';\n");
+  symlinkSync(source, join(repo, 'node_modules/faultline/src'), 'junction');
+  expect(changes(repo)).toEqual([]);
+
+  git('worktree', 'add', '-q', '.worktrees/inside', '-b', 'inside');
+  expect(changes(join(repo, '.worktrees/inside'))).toEqual([]);
+
+  const linked = join(work, 'linked');
+  git('worktree', 'add', '-q', linked, '-b', 'linked');
+  symlinkSync(join(repo, 'node_modules'), join(linked, 'node_modules'), 'junction');
+  expect(changes(linked)).toEqual([]);
+
+  // It does find errors there
+  writeFileSync(join(linked, 'server/new.ts'), errors('  New: { status: 410 },'));
+  expect(changes(linked)).toMatchObject([{ tag: 'Seat.New', kind: 'added' }]);
+  git('switch', '-q', 'feature');
+});
+
 test('leaves the repository as it was', () => {
   write('staged.txt', 'x');
   git('add', 'staged.txt');

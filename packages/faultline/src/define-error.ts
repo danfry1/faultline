@@ -187,6 +187,11 @@ type CheckExpose<Def> = Def extends { readonly expose: infer Fields extends Expo
     : { readonly expose: 'expose needs a 4xx or 5xx status' }
   : unknown;
 
+/** Reports a misspelled field, which would otherwise be ignored. */
+type CheckFields<Def, Known extends string = keyof ErrorDefConstraint> = string extends keyof Def
+  ? unknown
+  : { readonly [K in Exclude<keyof Def, Known>]: { readonly 'an error has only these fields: code, status, message, expose': never } };
+
 type ExposedOf<Def> = Def extends { readonly expose: infer Fields } ? keyof Fields & string : never;
 
 /** `undefined` for an error without a status, which `toProblemDetails` then rejects. */
@@ -277,7 +282,7 @@ function renderMessage<Data>(
  * ```
  */
 export function defineError<const Def extends ErrorDefConstraint & { readonly tag: string }>(
-  definition: Def & CheckExpose<Def>,
+  definition: Def & CheckExpose<Def> & CheckFields<Def, keyof ErrorDefConstraint | 'tag'>,
 ): FactoryFromDefinition<
   Def['tag'],
   NormalizeDefinition<
@@ -372,7 +377,7 @@ export function defineErrors<
 >
 (
   namespace: Namespace,
-  definitions: Defs & { readonly [K in keyof Defs]: CheckExpose<Defs[K]> },
+  definitions: Defs & { readonly [K in keyof Defs]: CheckExpose<Defs[K]> & CheckFields<Defs[K]> },
 ): ErrorGroup<Namespace, {
   [K in keyof Defs]: NormalizeDefinition<Defs[K], ExtractCode<Defs[K], Namespace, K & string>>;
 }> {

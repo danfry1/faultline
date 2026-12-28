@@ -51,7 +51,7 @@ configureErrors({
 
 **Write `**.password`, not `password`.** A path starts at the logged error, which has `data`, `context` and `cause` at the top, so `password` alone finds nothing. Nothing warns you about a path that finds nothing. `**` finds the key wherever it is.
 
-Redaction covers `serializeError()`, `error.toJSON()`, causes, and the members of combined errors. It works on keys, so it cannot remove a secret interpolated into a `message`.
+Redaction covers `serializeError()`, `error.toJSON()`, causes, and the members of combined errors. It works on keys, so it cannot remove a secret interpolated into a `message`. `console.error(error)` does not use it: Node.js prints the `data` as it is, so log `serializeError(error)`.
 
 ## Send errors between services
 
