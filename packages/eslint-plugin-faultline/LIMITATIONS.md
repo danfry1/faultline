@@ -4,7 +4,7 @@ The `eslint-plugin-faultline` rules use type-aware analysis. Some patterns are i
 
 ## `no-leaked-error`
 
-The rule follows object and array literals, but not variables: `const body = { error }; res.json(body)` is not reported. Nor is a value of type `unknown`, such as the `e` of a `catch` block, or `ctx.body = error` in Koa.
+The rule goes by the type of what is sent, including the properties of objects and lists in it. It misses what the type does not say: a value of type `unknown` or `object`, such as the `e` of a `catch` block, and a `Record<string, AppError>`. It looks at no more than 200 types for one value, and does not know `ctx.body = error` in Koa.
 
 ## `no-unused-result`
 

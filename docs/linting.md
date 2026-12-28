@@ -20,7 +20,7 @@ Start with `recommended`. Move to `strict` once your most-used functions are dec
 Response.json(getUser(id)); // reported: a failure sends its data, context and causes
 ```
 
-An error or a `Result` that is turned into JSON has everything in it, as it does for logs. Send `toResponse(result)`, `toErrorResponse(error)`, `toProblemDetails(error)` or the value instead. The rule knows `Response.json`, `new Response(JSON.stringify(…))`, and `json`, `send` and `end` of a response in Express, Fastify, Hono and Node.
+An error or a `Result` that is turned into JSON has everything in it, as it does for logs. Send `toResponse(result)`, `toErrorResponse(error)`, `toProblemDetails(error)` or the value instead. The same goes for a value with an error somewhere inside, such as `const body = { error }`. The rule knows `Response.json`, `new Response(JSON.stringify(…))`, and `json`, `send` and `end` of a response in Express, Fastify, Hono and Node.
 
 To send everything to a service that you trust, say so with `serializeError(error)` or `serializeResult(result)`, which are not reported.
 

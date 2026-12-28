@@ -1,4 +1,4 @@
-import { all, defineErrors, err, isErr, ok, serializeError, throws, toErrorResponse, toProblemDetails, type AppError, type Result } from 'faultline';
+import { all, defineErrors, err, isErr, ok, serializeError, throws, toClientResult, toErrorResponse, toProblemDetails, type AppError, type Result } from 'faultline';
 
 const E = defineErrors('E', { A: { status: 400 }, B: { status: 500, message: (data: { host: string }) => data.host } });
 declare const find: (id: string) => Result<{ id: string }, ReturnType<typeof E.B>>;
@@ -43,3 +43,43 @@ export const queued = () => queue.send(wide); // line 42
 export const untyped = () => res.json(unknown); // line 43
 export const read = (response: Response) => response.json(); // line 44
 export const stored = () => JSON.stringify(err(E.A())); // line 45
+
+interface Tree { name: string; children: Tree[]; parent?: Tree }
+interface Outcome { id: string; failure?: { reason: string; error: AppError } }
+declare const tree: Tree;
+declare const outcome: Outcome;
+const describe = (error: AppError) => ({ ok: false, error });
+class Page { constructor(readonly error: AppError) {} toJSON() { return { code: this.error.code }; } }
+
+export const throughVariable = () => {
+  const body = { error: E.A() };
+  res.status(400).json(body); // line 56
+};
+export const throughFunction = () => c.json(describe(wide), 500); // line 58
+export const throughParameter = (body: { result: Result<number, AppError> }) => Response.json(body); // line 59
+export const nested = () => reply.send(outcome); // line 60
+export const listed = (rows: { id: string; error: AppError | null }[]) => Response.json({ rows }); // line 61
+export const listedVariable = (rows: { id: string; error: AppError | null }[]) => Response.json(rows); // line 62
+export const stringified = () => {
+  const body = { errors: [wide] };
+  return new Response(JSON.stringify(body)); // line 65
+};
+
+export const recursive = () => Response.json(tree); // line 68
+export const ownJson = () => Response.json({ page: new Page(wide) }); // line 69
+export const safeVariable = () => {
+  const body = { error: toProblemDetails(wide), at: new Date(), retry: () => wide };
+  return Response.json(body); // line 72
+};
+export const clientResult = () => Response.json({ result: toClientResult(find('1')) }); // line 74
+export const partsInVariable = () => {
+  const { code, message } = wide;
+  const body = { code, message, details: { factory: E.A } };
+  return c.json(body); // line 78
+};
+export const toQueue = () => {
+  const job = { error: wide };
+  queue.send(job); // line 82
+};
+type Json = string | number | null | Json[] | { [key: string]: Json };
+export const recursiveList = (body: Json) => Response.json(body); // line 85

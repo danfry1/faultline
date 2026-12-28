@@ -53,7 +53,7 @@ In ESLint, spread the whole preset (`...faultline.configs.strict`). In Oxlint, s
 
 ### `no-leaked-error`
 
-Reports an error or a `Result` that is sent to a client as it is, such as `Response.json(result)` or `res.json(error)`. Its JSON includes `data`, `context` and causes. Use `toResponse`, `toErrorResponse`, `toProblemDetails` or `toClientResult`.
+Reports an error or a `Result` that is sent to a client as it is, such as `Response.json(result)` or `res.json(error)`, or inside another value, such as `res.json(body)` with an error in `body.error`. Its JSON includes `data`, `context` and causes. Use `toResponse`, `toErrorResponse`, `toProblemDetails` or `toClientResult`.
 
 ### `no-unused-result`
 
