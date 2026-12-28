@@ -29,6 +29,8 @@ jobs:
         run: bun --filter 'faultline' --filter 'eslint-plugin-faultline' build
       - name: Check bundle size and type-checking cost
         run: bun run limits
+      - name: Install the packages with npm in new projects
+        run: bun run check:install
       - name: Validate faultline package exports
         working-directory: packages/faultline
         run: npm pack && npx @arethetypeswrong/cli ./faultline-*.tgz --ignore-rules no-resolution

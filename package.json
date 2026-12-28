@@ -17,6 +17,7 @@
     "fix:deps": "syncpack fix",
     "site": "bun scripts/build-site.ts",
     "limits": "bun scripts/check-limits.ts",
+    "check:install": "bun scripts/check-install.ts",
     "format": "oxlint --fix .",
     "cli": "bun run packages/faultline/src/cli/index.ts",
     "changeset": "changeset",
