@@ -1,7 +1,8 @@
 import type { TSESTree } from '@typescript-eslint/utils';
+import { isCaughtValue } from '../utils/catch-clause';
 import { createRule } from '../utils/create-rule';
 import { nameOf } from '../utils/rejections';
-import { canHaveMembers, carrierIn } from '../utils/type-analysis';
+import { canHaveMembers, carrierIn, isUntyped } from '../utils/type-analysis';
 import type { Carrier, Question } from '../utils/type-analysis';
 import { getTypeServices } from '../utils/type-services';
 
@@ -53,6 +54,8 @@ export const noLeakedError = createRule({
         'This sends the error in `{{path}}` to the client with its data, context and causes. Send toErrorResponse(error) instead, or toProblemDetails(error) in its place.',
       leakedResultIn:
         'This sends the Result in `{{path}}` to the client, and an error in it with its data, context and causes. Send its value, or toClientResult(result) in its place.',
+      leakedCaught:
+        'This sends whatever was thrown to the client. If that is a typed error, its data, context and causes are in it. Send toErrorResponse({{name}}) or toProblemDetails({{name}}) instead.',
     },
     schema: [],
   },
@@ -62,9 +65,9 @@ export const noLeakedError = createRule({
     const { checker, toTs, ask } = services;
     const sent: { readonly value: TSESTree.Node; readonly by?: TSESTree.Node }[] = [];
 
-    function* carried({ value, by }: (typeof sent)[number]): Question<Carrier | undefined> {
+    function* carried({ value, by }: (typeof sent)[number]): Question<Carrier | 'caught' | undefined> {
       const type = yield* checker.getTypeAtLocation.gen(toTs(value));
-      const carrier = canHaveMembers(type) ? yield* carrierIn(checker, type) : undefined;
+      const carrier = isUntyped(type) && isCaughtValue(value) ? 'caught' : canHaveMembers(type) ? yield* carrierIn(checker, type) : undefined;
       if (!carrier || !by) return carrier;
       // A queue has `send` too, but only a response has headers
       const target = yield* checker.getTypeAtLocation.gen(toTs(by));
@@ -94,6 +97,10 @@ export const noLeakedError = createRule({
         sent.forEach(({ value }, i) => {
           const carrier = answers[i];
           if (!carrier) return;
+          if (carrier === 'caught') {
+            context.report({ node: value, messageId: 'leakedCaught', data: { name: context.sourceCode.getText(value) } });
+            return;
+          }
           const messageId = carrier.kind === 'error' ? 'leakedError' : 'leakedResult';
           if (carrier.path.length === 0) context.report({ node: value, messageId });
           else context.report({ node: value, messageId: `${messageId}In`, data: { path: carrier.path.join('.') } });

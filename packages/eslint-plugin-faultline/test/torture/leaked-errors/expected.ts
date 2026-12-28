@@ -40,4 +40,12 @@ export const expected: RuleExpectation[] = [
   { rule: 'no-leaked-error', line: 78, shouldNotReport: true, note: 'JSON leaves functions out' },
   { rule: 'no-leaked-error', line: 82, shouldNotReport: true, note: 'a queue is not a client' },
   { rule: 'no-leaked-error', line: 85, shouldNotReport: true, note: 'a list of itself has no end' },
+  { rule: 'no-leaked-error', line: 95, messageId: 'leakedCaught' },
+  { rule: 'no-leaked-error', line: 98, messageId: 'leakedCaught' },
+  { rule: 'no-leaked-error', line: 99, messageId: 'leakedCaught' },
+  { rule: 'no-leaked-error', line: 92, shouldNotReport: true, note: 'a string has no data' },
+  { rule: 'no-leaked-error', line: 93, shouldNotReport: true, note: 'its message was chosen' },
+  { rule: 'no-leaked-error', line: 94, shouldNotReport: true, note: 'it is logged, not sent' },
+  { rule: 'no-leaked-error', line: 104, shouldNotReport: true, note: 'a queue is not a client' },
+  { rule: 'no-leaked-error', line: 105, shouldNotReport: true, note: 'the inner e was not caught' },
 ];

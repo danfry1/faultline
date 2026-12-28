@@ -22,4 +22,5 @@ export const expected: RuleExpectation[] = [
   { rule: 'uncovered-catch', line: 49, messageId: 'uncheckedCatch' },
   { rule: 'uncovered-catch', line: 52, messageId: 'uncheckedCatch' },
   { rule: 'no-raw-throw', line: 55, shouldNotReport: true, note: 'it cannot be called' },
+  { rule: 'no-leaked-error', line: 46, messageId: 'leakedCaught' },
 ];
