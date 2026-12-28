@@ -37,6 +37,7 @@ bun run test         # all tests; packages/faultline enforces a coverage gate
 bun run lint         # oxlint
 bun run build        # build all packages
 bun run limits       # check bundle size and type-checking cost, after a build
+bun run check:install # install the packages with npm in new projects, after a build
 bun run site         # build website/docs from docs/*.md, and check its links
 ```
 
